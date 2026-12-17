@@ -39,22 +39,22 @@ const VerticalPillSlider: React.FC<{
     const raw = (rect.bottom - clientY) / rect.height;
     onChange(clamp(raw, 0, 1));
 
-    // Authentic iOS / ColorOS 17 elastic shape stretch when pulling past 100% (top) or 0% (bottom)!
+    // Subtle refined ColorOS 17 elastic stretch when pulling past 100% (top) or 0% (bottom) (max ~6%)
     if (raw > 1) {
       const pxOver = (raw - 1) * rect.height;
-      setStretch({ overTop: rubberBand(pxOver, 110, 0.28), overBot: 0 });
+      setStretch({ overTop: rubberBand(pxOver, 22, 0.14), overBot: 0 });
     } else if (raw < 0) {
       const pxOver = -raw * rect.height;
-      setStretch({ overTop: 0, overBot: rubberBand(pxOver, 110, 0.28) });
+      setStretch({ overTop: 0, overBot: rubberBand(pxOver, 22, 0.14) });
     } else {
       setStretch({ overTop: 0, overBot: 0 });
     }
   };
 
   const overAmt = stretch.overTop + stretch.overBot;
-  const scaleY = 1 + overAmt / 205;
-  const scaleX = 1 - overAmt / 420;
-  const shiftY = stretch.overTop > 0 ? -stretch.overTop * 0.26 : stretch.overBot * 0.26;
+  const scaleY = 1 + overAmt / 310;
+  const scaleX = 1 - overAmt / 740;
+  const shiftY = stretch.overTop > 0 ? -stretch.overTop * 0.16 : stretch.overBot * 0.16;
   const origin = stretch.overBot > 0 ? 'center top' : 'center bottom';
 
   return (

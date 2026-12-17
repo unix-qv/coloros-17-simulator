@@ -397,7 +397,7 @@ export const AppIcon: React.FC<AppIconProps> = ({
       }}
       onClick={handleClick}
     >
-      {/* Non-scaled resting slot box: instant 0ms visibility handoff to/from AppWindow's FloatingIconView */}
+      {/* Non-scaled resting slot box: stays clickable (pointerEvents: auto) even mid-close for 0ms ReverseToOpen! */}
       <div
         ref={slotRef}
         data-icon-slot={slotKey ?? app.id}
@@ -406,7 +406,6 @@ export const AppIcon: React.FC<AppIconProps> = ({
           width: `${effSize}px`,
           height: `${effSize}px`,
           position: 'relative',
-          visibility: isHiddenByMorph ? 'hidden' : 'visible',
           opacity: isHiddenByMorph ? 0 : 1,
           transition: 'none',
         }}

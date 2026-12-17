@@ -292,6 +292,8 @@ export const HomeScreen: React.FC = () => {
   lockLayoutRef.current = os.lockClockLayout;
 
   const pointerStartRef = useRef<{
+    active: boolean;
+    pointerId: number;
     x: number;
     y: number;
     lastX: number;
@@ -303,9 +305,22 @@ export const HomeScreen: React.FC = () => {
     relX: number;
     relY: number;
     scale: number;
-  }>({ scale: 1, x: 0, y: 0, lastX: 0, lastT: 0, vx: 0, vdx: 0, time: 0, dir: 'none', relX: 212, relY: 450 });
+  }>({ active: false, pointerId: -1, scale: 1, x: 0, y: 0, lastX: 0, lastT: 0, vx: 0, vdx: 0, time: 0, dir: 'none', relX: 212, relY: 450 });
   const suppressHomeClickRef = useRef(false);
   const longPressRef = useRef<number | null>(null);
+
+  // Never allow stale dangling pointer gestures to fire phantom swipes/Recents after an overlay/app opens!
+  useEffect(() => {
+    if (os.isLocked || os.ccOpen || os.notifOpen || os.openFolderId || (os.activeAppId && !os.appClosing) || os.screenMode !== 'home') {
+      pointerStartRef.current.active = false;
+      pointerStartRef.current.time = 0;
+      pointerStartRef.current.dir = 'none';
+      if (longPressRef.current) {
+        window.clearTimeout(longPressRef.current);
+        longPressRef.current = null;
+      }
+    }
+  }, [os.isLocked, os.ccOpen, os.notifOpen, os.openFolderId, os.activeAppId, os.appClosing, os.screenMode]);
 
   const isEdit = os.screenMode === 'edit';
   const isRecents = os.screenMode === 'recents';
@@ -691,9 +706,10 @@ export const HomeScreen: React.FC = () => {
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (!e.isPrimary) return;
     if (os.isLocked || os.lockEditorOpen) return;
     if (os.screenMode !== 'home' && os.screenMode !== 'edit') return;
-    if (os.openFolderId || os.activeAppId || os.ccOpen || os.notifOpen) return;
+    if (os.openFolderId || (os.activeAppId && !os.appClosing) || os.ccOpen || os.notifOpen) return;
 
     const screenEl = (e.currentTarget as HTMLElement).closest('.phone-bezel-inner');
     const sr = screenEl?.getBoundingClientRect();
@@ -702,7 +718,7 @@ export const HomeScreen: React.FC = () => {
 
     const now = performance.now();
     suppressHomeClickRef.current = false;
-    pointerStartRef.current = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastT: now, vx: 0, vdx: 0, time: now, dir: 'none', relX, relY, scale: sr ? sr.width / 424 : 1 };
+    pointerStartRef.current = { active: true, pointerId: e.pointerId, x: e.clientX, y: e.clientY, lastX: e.clientX, lastT: now, vx: 0, vdx: 0, time: now, dir: 'none', relX, relY, scale: sr ? sr.width / 424 : 1 };
 
     if (os.screenMode === 'home' && relY > 70 && relY < 760) {
       const target = e.target as HTMLElement;
@@ -715,7 +731,12 @@ export const HomeScreen: React.FC = () => {
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (pointerStartRef.current.time === 0) return;
+    if (!pointerStartRef.current.active || pointerStartRef.current.time === 0 || e.pointerId !== pointerStartRef.current.pointerId) return;
+    if (e.pointerType === 'mouse' && e.buttons !== 1) {
+      pointerStartRef.current.active = false;
+      pointerStartRef.current.time = 0;
+      return;
+    }
     const dx = e.clientX - pointerStartRef.current.x;
     const dy = e.clientY - pointerStartRef.current.y;
 
@@ -753,8 +774,9 @@ export const HomeScreen: React.FC = () => {
       if (dy > 14) {
         const p = controlPull(dy, pointerStartRef.current.scale);
         os.setShadeDrag(pointerStartRef.current.relX >= 212 ? 'cc' : 'notif', p);
-      } else if (pointerStartRef.current.relY > 845 && dy < -56) {
-        // Only open Recents from the bottom gesture bar zone (never on accidental mid-screen swipes!)
+      } else if (pointerStartRef.current.relY > 892 && dy < -64) {
+        // Strictly the thin bottom gesture pill strip below the Dock -> zero phantom Recents!
+        pointerStartRef.current.active = false;
         pointerStartRef.current.time = 0;
         os.setShadeDrag('none', 0);
         os.setScreenMode('recents');
@@ -791,6 +813,7 @@ export const HomeScreen: React.FC = () => {
 
     setDraggingH(false);
     setDragX(0);
+    pointerStartRef.current.active = false;
     pointerStartRef.current.time = 0;
     pointerStartRef.current.dir = 'none';
     pointerStartRef.current.vdx = 0;

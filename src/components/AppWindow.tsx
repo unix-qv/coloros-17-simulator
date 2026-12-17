@@ -249,8 +249,8 @@ export const AppWindow: React.FC = () => {
       }
 
       const isClosing = a.mode === 'closing';
-      const posPrec = isClosing ? 0.55 : 0.35;
-      const radPrec = isClosing ? 0.35 : 0.25;
+      const posPrec = isClosing ? 1.2 : 0.35;
+      const radPrec = isClosing ? 0.6 : 0.25;
 
       let moving = false;
       if (stepCouiSpring(a.cx, dtSec, posPrec)) moving = true;
@@ -258,22 +258,22 @@ export const AppWindow: React.FC = () => {
       if (stepCouiSpring(a.w, dtSec, posPrec)) moving = true;
       if (stepCouiSpring(a.h, dtSec, posPrec)) moving = true;
       if (stepCouiSpring(a.r, dtSec, radPrec)) moving = true;
-      if (stepCouiSpring(a.fade, dtSec, 0.006)) moving = true;
+      if (stepCouiSpring(a.fade, dtSec, 0.008)) moving = true;
 
-      // Extra-crisp landing check on close so handoff to the resting Home/Dock icon happens with 0ms sluggish tail!
+      // Snappy ColorOS 17 landing finish (~320ms, zero ~1s sluggish exponential tail!)
       if (isClosing) {
         const landed = a.anchorRect
-          ? Math.abs(a.cx.value - a.cx.target) < 0.75 &&
-            Math.abs(a.cy.value - a.cy.target) < 0.75 &&
-            Math.abs(a.w.value - a.w.target) < 0.75 &&
-            Math.abs(a.h.value - a.h.target) < 0.75 &&
+          ? Math.abs(a.cx.value - a.cx.target) < 2.2 &&
+            Math.abs(a.cy.value - a.cy.target) < 2.2 &&
+            Math.abs(a.w.value - a.w.target) < 2.2 &&
+            Math.abs(a.h.value - a.h.target) < 2.2 &&
             Math.max(
               Math.abs(a.cx.velocity),
               Math.abs(a.cy.velocity),
               Math.abs(a.w.velocity),
               Math.abs(a.h.velocity)
-            ) < 28
-          : a.fade.value < 0.015;
+            ) < 110
+          : a.fade.value < 0.025;
 
         if (landed || !moving) {
           a.cx.value = a.cx.target;
@@ -395,13 +395,13 @@ export const AppWindow: React.FC = () => {
     if (dst) {
       const dstCx = dst.left + dst.width * 0.5;
       const dstCy = dst.top + dst.height * 0.5;
-      // Calibrated from OnePlus Nord 6 OplusLauncher.apk SwipeToHomeAnimCreator (stiffness 631.65 -> response ~0.25-0.29s)
-      setCouiSpringTarget(a.cx, dstCx, 0.27, 0.04);
-      setCouiSpringTarget(a.cy, dstCy, 0.29, 0.05);
-      setCouiSpringTarget(a.w, dst.width, 0.24, 0.06);
-      setCouiSpringTarget(a.h, dst.height, 0.26, 0.06);
-      setCouiSpringTarget(a.r, dst.borderRadius, 0.23, 0);
-      setCouiSpringTarget(a.fade, 1, 0.16, 0);
+      // Calibrated from OnePlus Nord 6 OplusLauncher.apk SwipeToHomeAnimCreator (crisp ~320ms return!)
+      setCouiSpringTarget(a.cx, dstCx, 0.23, 0.03);
+      setCouiSpringTarget(a.cy, dstCy, 0.25, 0.04);
+      setCouiSpringTarget(a.w, dst.width, 0.21, 0.05);
+      setCouiSpringTarget(a.h, dst.height, 0.23, 0.05);
+      setCouiSpringTarget(a.r, dst.borderRadius, 0.20, 0);
+      setCouiSpringTarget(a.fade, 1, 0.14, 0);
     } else {
       // Target icon is on another Home page -> smooth ColorOS center retract & fade
       setCouiSpringTarget(a.cx, SCREEN_CX, 0.24, 0);
@@ -636,9 +636,8 @@ export const AppWindow: React.FC = () => {
             paintFrame();
 
             // Real ColorOS 17 MotionPauseDetector:
-            // Pull up (>55px) and pause finger still (within 14px natural thumb tremor) for 280ms -> morphs live into Recents!
-            // Continuous dragging (even slow!) keeps moving >14px so it NEVER hijacks Home icon-return inspection.
-            if (vdy >= -55) {
+            // Pull up (>85px) and pause finger still (within 14px natural thumb tremor) for 340ms -> morphs live into Recents!
+            if (vdy >= -85) {
               clearHoldTimer();
               g.holdStartT = now;
             } else {
@@ -667,7 +666,7 @@ export const AppWindow: React.FC = () => {
                     borderRadius: live.r.value,
                   });
                   os.closeApp(true);
-                }, 280);
+                }, 340);
               }
             }
           }}
@@ -689,18 +688,7 @@ export const AppWindow: React.FC = () => {
             const endVy = g.vy;
             const a = engineRef.current;
 
-            const stillMs = performance.now() - g.holdStartT;
-            if (vdy < -55 && stillMs >= 200 && Math.abs(endVy) < 90) {
-              // Deliberately paused finger still (>=200ms) right before lifting -> morph cleanly into Recents!
-              recentsMorph.setEntryFromAppRect({
-                left: a.cx.value - a.w.value * 0.5,
-                top: a.cy.value - a.h.value * 0.5,
-                width: a.w.value,
-                height: a.h.value,
-                borderRadius: a.r.value,
-              });
-              os.closeApp(true);
-            } else if (vdy < -72 || avgVy < -380 || endVy < -420) {
+            if (vdy < -72 || avgVy < -380 || endVy < -420) {
               // Dragged up or flicked up -> inject live 2D velocity straight into return-to-icon springs!
               // (Never hijacks slow drag-and-release into Recents!)
               a.cx.velocity = clamp(g.vx * 0.45, -1400, 1400);
@@ -744,9 +732,9 @@ export const AppWindow: React.FC = () => {
           style={{
             position: 'absolute',
             bottom: 0,
-            left: '20px',
-            right: '20px',
-            height: '60px',
+            left: '24px',
+            right: '24px',
+            height: '40px',
             zIndex: 860,
             cursor: 'grab',
             touchAction: 'none',

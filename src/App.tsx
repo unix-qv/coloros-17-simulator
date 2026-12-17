@@ -12,7 +12,7 @@ import { RecentsView } from './components/RecentsView';
 import { AppWindow } from './components/AppWindow';
 import { FloatingWindow } from './components/FloatingWindow';
 import { SnapKeyGlyph, SNAP_KEY_OPTIONS } from './components/SnapKeyScreen';
-import { MobileControlsOverlay, MobileControlMode } from './components/MobileControlsOverlay';
+import { MobileControlsOverlay } from './components/MobileControlsOverlay';
 import { SystemIcon } from './components/SystemVectors';
 import { lockMorph, smoothstep } from './engine/lockMorph';
 import { shadeStatusHandoff } from './engine/shadeStatusHandoff';
@@ -21,7 +21,6 @@ const ColorOSPhone: React.FC = () => {
   const os = useOS();
   const [scale, setScale] = useState(1);
   const [isMobile, setIsMobile] = useState(false);
-  const [mobileControlMode, setMobileControlMode] = useState<MobileControlMode>('bar');
   const screenRef = useRef<HTMLDivElement>(null);
   const homeStatusRef = useRef<HTMLDivElement>(null);
   const snapPressRef = useRef<{ timer: number | null; held: boolean; lastTap: number }>({
@@ -257,11 +256,8 @@ const ColorOSPhone: React.FC = () => {
       const mobile = (coarse && Math.min(vw, vh) <= 620) || vw <= 500;
       setIsMobile(mobile);
       if (mobile) {
-        // Reserve 58px cleanly below the phone when the bottom control bar is active -> ZERO overlap!
-        // In immersive Assistive Ball mode, scale edge-to-edge across the entire phone viewport!
-        const barH = mobileControlMode === 'bar' ? 58 : 0;
-        const availH = Math.max(320, vh - barH);
-        const next = Math.min(vw / 424, availH / 924);
+        // Fill real mobile display cleanly edge-to-edge with zero bottom bar clutter!
+        const next = Math.min(vw / 424, vh / 924);
         setScale(Math.max(0.45, next));
       } else {
         const next = Math.min((vh - 24) / 948, (vw - 24) / 454, 1);
@@ -275,7 +271,7 @@ const ColorOSPhone: React.FC = () => {
       window.removeEventListener('resize', updateScale);
       window.visualViewport?.removeEventListener('resize', updateScale);
     };
-  }, [mobileControlMode]);
+  }, []);
 
   // Keyboard shortcuts matching physical hardware controls (Esc=Back/Home, L=Power AOD<->Lock, +/-=Volume)
   useEffect(() => {
@@ -357,7 +353,7 @@ const ColorOSPhone: React.FC = () => {
   const activeFontFamily = `'${os.systemFont}', 'OplusSans', -apple-system, BlinkMacSystemFont, sans-serif`;
 
   return (
-    <div className={`phone-stage ${isMobile ? 'mobile-mode' : ''} ${isMobile && mobileControlMode === 'ball' ? 'mobile-immersive' : ''}`}>
+    <div className={`phone-stage ${isMobile ? 'mobile-mode mobile-immersive' : ''}`}>
       <div className="phone-viewport-wrap">
         <div className="phone-scaler" style={{ transform: `scale(${scale})` }}>
           <div className="phone-chassis">
@@ -579,11 +575,9 @@ const ColorOSPhone: React.FC = () => {
         </div>
       </div>
 
-      {/* Dual-Mode ColorOS Mobile Control Dock & Assistive Ball on Real Mobile Phones */}
+      {/* Discreet Hardware-Only Side Tab on Real Mobile Phones (Power / Vol / Snap / Fullscreen — zero bottom bar!) */}
       {isMobile && (
         <MobileControlsOverlay
-          mode={mobileControlMode}
-          onModeChange={setMobileControlMode}
           onSnapDown={handleSnapBtnDown}
           onSnapUp={handleSnapBtnUp}
           onSnapCancel={handleSnapBtnCancel}
