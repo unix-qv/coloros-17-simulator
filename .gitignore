@@ -1,0 +1,19 @@
+# Dependencies & build output
+node_modules/
+dist/
+tsconfig.tsbuildinfo
+
+# Local experiments, videos & device tooling (not part of the web simulator)
+kunzite-pmos/
+silicium-coloros/
+scripts/
+*.mp4
+*.bat
+*.log
+нулевые
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
