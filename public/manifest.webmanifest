@@ -1,0 +1,23 @@
+{
+  "name": "ColorOS 17.0 Simulator — OnePlus Nord 6",
+  "short_name": "ColorOS 17",
+  "description": "Интерактивный веб-симулятор ColorOS 17.0 (OnePlus Nord 6) с пружинной физикой COUISpringForce",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "./assets/icons/classic/settings.webp",
+      "sizes": "192x192",
+      "type": "image/webp"
+    },
+    {
+      "src": "./assets/icons/classic/settings.webp",
+      "sizes": "512x512",
+      "type": "image/webp"
+    }
+  ]
+}

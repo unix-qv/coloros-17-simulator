@@ -547,7 +547,7 @@ export const AppWindow: React.FC = () => {
             top: 0,
             left: 0,
             right: 0,
-            height: '38px',
+            height: '54px',
             zIndex: 850,
             touchAction: 'none',
           }}
@@ -713,9 +713,9 @@ export const AppWindow: React.FC = () => {
           style={{
             position: 'absolute',
             bottom: 0,
-            left: '24px',
-            right: '24px',
-            height: '46px',
+            left: '20px',
+            right: '20px',
+            height: '60px',
             zIndex: 860,
             cursor: 'grab',
             touchAction: 'none',
