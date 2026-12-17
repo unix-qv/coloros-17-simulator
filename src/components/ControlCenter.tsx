@@ -340,6 +340,12 @@ export const ControlCenter: React.FC = () => {
     if (startRef.current.mode === 'none' && Math.hypot(dx, dy) > 9) {
       if (Math.abs(dx) >= Math.abs(dy)) {
         startRef.current.mode = 'tiles';
+        suppressClick.current = true;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if unavailable
+        }
         setTileDragging(true);
       } else {
         startRef.current.mode = 'dismiss';
@@ -352,7 +358,8 @@ export const ControlCenter: React.FC = () => {
 
     if (startRef.current.mode === 'tiles') {
       e.stopPropagation();
-      let vdx = dx;
+      const sc = (e.currentTarget.closest('.phone-bezel-inner')?.getBoundingClientRect().width ?? 424) / 424;
+      let vdx = dx / Math.max(0.45, sc);
       if ((tilePage === 0 && vdx > 0) || (tilePage === 1 && vdx < 0)) {
         vdx = rubberBand(vdx, 220, 0.35);
       }
@@ -366,11 +373,14 @@ export const ControlCenter: React.FC = () => {
     const dx = e.clientX - startRef.current.x;
     const dy = e.clientY - startRef.current.y;
     const dt = Math.max(16, performance.now() - startRef.current.time);
+    const sc = (e.currentTarget.closest('.phone-bezel-inner')?.getBoundingClientRect().width ?? 424) / 424;
+    const vdx = dx / Math.max(0.45, sc);
+    const vx = vdx / dt;
     const vy = dy / dt;
     if (startRef.current.mode === 'tiles') {
-      if (tilePage === 0 && tileDragX < -65) setTilePage(1);
-      else if (tilePage === 1 && tileDragX > 65) setTilePage(0);
-      else if (tilePage === 0 && dx > 110) os.setNotifOpen(true);
+      if (tilePage === 0 && (vdx < -58 || vx < -0.34)) setTilePage(1);
+      else if (tilePage === 1 && (vdx > 58 || vx > 0.34)) setTilePage(0);
+      else if (tilePage === 0 && vdx > 105) os.setNotifOpen(true);
       setTileDragging(false);
       setTileDragX(0);
     } else if (startRef.current.mode === 'dismiss') {

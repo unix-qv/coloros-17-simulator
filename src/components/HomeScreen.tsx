@@ -13,6 +13,7 @@ import { SystemIcon } from './SystemVectors';
 import { clamp, rubberBand } from '../engine/spring';
 import { lockMorph, smoothstep } from '../engine/lockMorph';
 import { appMorph } from '../engine/appMorph';
+import { recentsMorph } from '../engine/recentsMorph';
 import { iconSlotRegistry } from '../engine/iconSlotRegistry';
 
 const HomeFluxClockWidget: React.FC<{ editMode: boolean }> = ({ editMode }) => {
@@ -293,12 +294,17 @@ export const HomeScreen: React.FC = () => {
   const pointerStartRef = useRef<{
     x: number;
     y: number;
+    lastX: number;
+    lastT: number;
+    vx: number;
+    vdx: number;
     time: number;
     dir: 'none' | 'h' | 'v';
     relX: number;
     relY: number;
     scale: number;
-  }>({ scale: 1, x: 0, y: 0, time: 0, dir: 'none', relX: 212, relY: 450 });
+  }>({ scale: 1, x: 0, y: 0, lastX: 0, lastT: 0, vx: 0, vdx: 0, time: 0, dir: 'none', relX: 212, relY: 450 });
+  const suppressHomeClickRef = useRef(false);
   const longPressRef = useRef<number | null>(null);
 
   const isEdit = os.screenMode === 'edit';
@@ -396,10 +402,79 @@ export const HomeScreen: React.FC = () => {
 
   // Synchronously restore clean resting Home styles when AppWindow finishes closing and unmounts
   useLayoutEffect(() => {
-    if (!os.activeAppId && !os.isLocked && !isEdit && !isRecents && !shadeActive) {
+    if (!os.activeAppId && !os.isLocked && !isEdit && !isRecents && !shadeActive && !recentsMorph.state.active) {
       applyAppMorphRef.current(false, 0);
     }
   }, [os.activeAppId, os.isLocked, isEdit, isRecents, shadeActive]);
+
+  // Direct 120Hz Recents Open / Close HomeScreen wallpaper blur + workspace/dock recede sync (matches Nord 6 seg_1/seg_2!)
+  const applyRecentsMorphRef = useRef<(active: boolean, p: number) => void>(() => {});
+  useEffect(() => {
+    const applyRecentsFrame = (active: boolean, p: number) => {
+      const g = appSyncGuardRef.current;
+      if (g.isLocked || g.isEdit || g.shadeActive || appMorph.state.active) return;
+
+      const pg = g.homePage;
+      if (!active) {
+        if (wpLayerRef.current) {
+          wpLayerRef.current.style.transition = '';
+          wpLayerRef.current.style.transform = `translate3d(${-pg * 7}px, 0, 0) scale(${g.homeWallpaperBlur ? 1.1 : 1.04})`;
+          wpLayerRef.current.style.filter = `blur(${g.homeWallpaperBlur ? 18 : 0}px) brightness(1)`;
+        }
+        if (workspaceRef.current) {
+          workspaceRef.current.style.transition = '';
+          workspaceRef.current.style.transform = 'scale(1)';
+          workspaceRef.current.style.opacity = '1';
+        }
+        if (dockRef.current) {
+          dockRef.current.style.transition = '';
+          dockRef.current.style.transform = 'scale(1)';
+          dockRef.current.style.opacity = '1';
+        }
+        if (dotsRef.current) {
+          dotsRef.current.style.transition = '';
+          dotsRef.current.style.opacity = '1';
+        }
+        return;
+      }
+
+      const clamped = clamp(p, 0, 1);
+      const baseBlur = g.homeWallpaperBlur ? 18 : 0;
+      const wpBlur = Math.max(baseBlur, clamped * 32);
+      const wpScale = 1.04 + clamped * 0.055;
+      const wpBright = 1 - clamped * 0.22;
+      const homeFade = clamp(1 - clamped * 1.35, 0, 1);
+
+      if (wpLayerRef.current) {
+        wpLayerRef.current.style.transition = 'none';
+        wpLayerRef.current.style.transform = `translate3d(${-pg * 7}px, 0, 0) scale(${wpScale})`;
+        wpLayerRef.current.style.filter = `blur(${wpBlur}px) brightness(${wpBright})`;
+      }
+      if (workspaceRef.current) {
+        workspaceRef.current.style.transition = 'none';
+        workspaceRef.current.style.transform = `scale(${1 - clamped * 0.12})`;
+        workspaceRef.current.style.opacity = String(homeFade);
+      }
+      if (dockRef.current) {
+        dockRef.current.style.transition = 'none';
+        dockRef.current.style.transform = `translate3d(0, ${clamped * 16}px, 0) scale(${1 - clamped * 0.12})`;
+        dockRef.current.style.opacity = String(homeFade);
+      }
+      if (dotsRef.current) {
+        dotsRef.current.style.transition = 'none';
+        dotsRef.current.style.opacity = String(homeFade);
+      }
+    };
+
+    applyRecentsMorphRef.current = applyRecentsFrame;
+    return recentsMorph.subscribe((frame) => applyRecentsFrame(frame.active, frame.p));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!os.isLocked && recentsMorph.state.active && !isEdit && !shadeActive && !appMorph.state.active) {
+      applyRecentsMorphRef.current(true, recentsMorph.state.p);
+    }
+  });
 
   const applyMorphRef = useRef<(p: number) => void>(() => {});
 
@@ -625,7 +700,9 @@ export const HomeScreen: React.FC = () => {
     const relX = sr ? ((e.clientX - sr.left) / sr.width) * 424 : 212;
     const relY = sr ? ((e.clientY - sr.top) / sr.height) * 924 : 450;
 
-    pointerStartRef.current = { x: e.clientX, y: e.clientY, time: performance.now(), dir: 'none', relX, relY, scale: sr ? sr.width / 424 : 1 };
+    const now = performance.now();
+    suppressHomeClickRef.current = false;
+    pointerStartRef.current = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastT: now, vx: 0, vdx: 0, time: now, dir: 'none', relX, relY, scale: sr ? sr.width / 424 : 1 };
 
     if (os.screenMode === 'home' && relY > 70 && relY < 760) {
       const target = e.target as HTMLElement;
@@ -646,22 +723,38 @@ export const HomeScreen: React.FC = () => {
 
     if (pointerStartRef.current.dir === 'none' && Math.hypot(dx, dy) > 10) {
       pointerStartRef.current.dir = Math.abs(dx) >= Math.abs(dy) ? 'h' : 'v';
-      if (pointerStartRef.current.dir === 'h') setDraggingH(true);
+      if (pointerStartRef.current.dir === 'h') {
+        suppressHomeClickRef.current = true;
+        setDraggingH(true);
+        try {
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if capture unavailable
+        }
+      }
     }
 
     if (pointerStartRef.current.dir === 'h') {
-      const screenEl = (e.currentTarget as HTMLElement).closest('.phone-bezel-inner');
-      const scale = screenEl ? screenEl.getBoundingClientRect().width / 424 : 1;
+      const now = performance.now();
+      const dtMs = Math.max(4, now - pointerStartRef.current.lastT);
+      const scale = pointerStartRef.current.scale || 1;
+      const instVx = (e.clientX - pointerStartRef.current.lastX) / scale / dtMs;
+      pointerStartRef.current.vx = pointerStartRef.current.vx * 0.45 + instVx * 0.55;
+      pointerStartRef.current.lastX = e.clientX;
+      pointerStartRef.current.lastT = now;
+
       let vdx = dx / scale;
       if ((os.homePage === 0 && vdx > 0) || (os.homePage === 1 && vdx < 0)) {
         vdx = rubberBand(vdx, 260, 0.36);
       }
+      pointerStartRef.current.vdx = vdx;
       setDragX(vdx);
     } else if (pointerStartRef.current.dir === 'v' && !isEdit) {
       if (dy > 14) {
         const p = controlPull(dy, pointerStartRef.current.scale);
         os.setShadeDrag(pointerStartRef.current.relX >= 212 ? 'cc' : 'notif', p);
-      } else if (dy < (pointerStartRef.current.relY > 780 ? -42 : -65)) {
+      } else if (pointerStartRef.current.relY > 845 && dy < -56) {
+        // Only open Recents from the bottom gesture bar zone (never on accidental mid-screen swipes!)
         pointerStartRef.current.time = 0;
         os.setShadeDrag('none', 0);
         os.setScreenMode('recents');
@@ -683,18 +776,25 @@ export const HomeScreen: React.FC = () => {
       } else {
         os.setShadeDrag('none', 0);
       }
-    } else if (draggingH) {
-      const vx = dragX / dt;
-      if (os.homePage === 0 && (dragX < -85 || vx < -0.36)) {
+    } else if (pointerStartRef.current.dir === 'h') {
+      const liveVdx = pointerStartRef.current.vdx;
+      const liveVx = pointerStartRef.current.vx || liveVdx / dt;
+      if (os.homePage === 0 && (liveVdx < -78 || liveVx < -0.32)) {
         os.setHomePage(1);
-      } else if (os.homePage === 1 && (dragX > 85 || vx > 0.36)) {
+      } else if (os.homePage === 1 && (liveVdx > 78 || liveVx > 0.32)) {
         os.setHomePage(0);
       }
+      window.setTimeout(() => {
+        suppressHomeClickRef.current = false;
+      }, 80);
     }
 
     setDraggingH(false);
     setDragX(0);
     pointerStartRef.current.time = 0;
+    pointerStartRef.current.dir = 'none';
+    pointerStartRef.current.vdx = 0;
+    pointerStartRef.current.vx = 0;
   };
 
   const registerGridNode = (key: string) => (el: HTMLDivElement | null) => {
@@ -750,6 +850,13 @@ export const HomeScreen: React.FC = () => {
 
   return (
     <div
+      onClickCapture={(e) => {
+        if (suppressHomeClickRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressHomeClickRef.current = false;
+        }
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -841,8 +948,8 @@ export const HomeScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Page Indicator Dots (Exact match to 18_home_edit.png!) */}
-      {!isRecents && (
+      {/* Page Indicator Dots (stay mounted so Recents 120Hz recede animation fades them smoothly!) */}
+      {(
         <div
           ref={dotsRef}
           style={{
@@ -858,8 +965,8 @@ export const HomeScreen: React.FC = () => {
             background: isEdit ? 'rgba(90, 94, 120, 0.44)' : 'transparent',
             backdropFilter: isEdit ? 'blur(16px)' : 'none',
             zIndex: 180,
-            opacity: os.isLocked || hasAppOpen ? 0 : 1,
-            pointerEvents: hasAppOpen ? 'none' : 'auto',
+            opacity: os.isLocked || hasAppOpen || isRecents ? 0 : 1,
+            pointerEvents: hasAppOpen || isRecents ? 'none' : 'auto',
             transition: os.isLocked ? 'none' : 'all 260ms var(--coui-ease-move)',
           }}
         >
@@ -879,8 +986,8 @@ export const HomeScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Bottom Dock OR EXACT 18_home_edit.png 4 Circular Buttons (Виджеты | Обои и стиль | Расположение | Настройки главного э...)! */}
-      {!isRecents && (
+      {/* Bottom Dock OR Edit Mode 4 Buttons (stay mounted during Recents so 120Hz recede/return animates Dock smoothly!) */}
+      {(
         isEdit ? (
           <div
             style={{
@@ -964,10 +1071,11 @@ export const HomeScreen: React.FC = () => {
             style={{
               position: 'absolute', left: '16px', right: '16px', bottom: '22px', height: '94px', padding: '0 14px',
               display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', alignItems: 'center', justifyItems: 'center', zIndex: 190,
-              opacity: os.isLocked ? 0 : hasAppOpen ? 0 : 1,
+              opacity: os.isLocked ? 0 : hasAppOpen || isRecents ? 0 : 1,
+              pointerEvents: isRecents ? 'none' : 'auto',
               transform: os.isLocked
                 ? 'translate3d(0, 44px, 0) scale(0.94)'
-                : hasAppOpen
+                : hasAppOpen || isRecents
                 ? 'scale(0.88) translateY(16px)'
                 : 'scale(1)',
               transition: os.isLocked ? 'none' : 'opacity 240ms ease, transform 360ms var(--anim-app-open)',

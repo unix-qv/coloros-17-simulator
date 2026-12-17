@@ -1,8 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { useOS } from '../context/OSContext';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useOS, SourceRect } from '../context/OSContext';
 import { APPS, MUSIC_TRACKS } from '../data/osData';
 import { AppIcon } from './AppIcon';
 import { measureVisualRect } from '../engine/iconSlotRegistry';
+import { clamp, rubberBand } from '../engine/spring';
+import { smoothstep } from '../engine/lockMorph';
+import { createCouiSpring, setCouiSpringTarget, stepCouiSpring, CouiSpringState } from '../engine/couiSpring';
+import { recentsMorph } from '../engine/recentsMorph';
 
 // Rich authentic miniature previews for EVERY ColorOS 17 app (ZERO empty black boxes!)
 const TaskCardPreview: React.FC<{ appId: string }> = ({ appId }) => {
@@ -166,152 +170,665 @@ const TaskCardPreview: React.FC<{ appId: string }> = ({ appId }) => {
   );
 };
 
-// Exact ColorOS 17 Stacked Overlapping Recents Carousel (matching 06_recents.png!)
+const CARD_REST_CX = 212;
+const CARD_REST_CY = 470;
+const CARD_REST_W = 268;
+const SWIPE_CARD_PX = 248; // Virtual horizontal drag distance per 1 card step
+
+// Exact 1:1 ColorOS 17 Stacked Recents Carousel (120Hz COUISpringForce continuous stack scroll + Nord 6 left-slide open/close!)
 export const RecentsView: React.FC = () => {
   const os = useOS();
   const [focusIdx, setFocusIdx] = useState<number>(Math.max(0, os.recentTasks.length - 1));
-  const [dragX, setDragX] = useState(0);
-  const [dragY, setDragY] = useState(0);
-  const [dragAxis, setDragAxis] = useState<'none' | 'h' | 'v'>('none');
-  const startRef = useRef({ x: 0, y: 0 });
 
-  // Always focus the most recent task cleanly every time Recents opens!
-  useEffect(() => {
-    if (os.screenMode === 'recents') {
-      setFocusIdx(Math.max(0, os.recentTasks.length - 1));
-    }
-  }, [os.screenMode, os.recentTasks.length]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const clearBtnRef = useRef<HTMLButtonElement>(null);
+  const emptyRef = useRef<HTMLDivElement>(null);
+  const cardOuterRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const cardInnerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const cardHeaderRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const cardLabelRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
 
-  if (os.screenMode !== 'recents') return null;
+  const prevOpenRef = useRef(false);
+  const instantHideRef = useRef(false);
+  const suppressBackdropClickRef = useRef(false);
+  const dismissingTaskRef = useRef<string | null>(null);
+
+  // 120Hz COUISpringForce oscillators:
+  //   open/front/back1/back2/clear -> Nord 6 left-slide open & close
+  //   scrollSpring -> continuous horizontal card carousel position (0 .. tasks.length - 1)
+  //   dismissYSpring -> vertical swipe-up card dismiss (px, <= 0)
+  const openSpringRef = useRef<CouiSpringState>(createCouiSpring(0, 0.34, 0.04));
+  const frontSpringRef = useRef<CouiSpringState>(createCouiSpring(0, 0.36, 0.10));
+  const back1SpringRef = useRef<CouiSpringState>(createCouiSpring(0, 0.43, 0.12));
+  const back2SpringRef = useRef<CouiSpringState>(createCouiSpring(0, 0.48, 0.12));
+  const clearSpringRef = useRef<CouiSpringState>(createCouiSpring(0, 0.28, 0.06));
+  const scrollSpringRef = useRef<CouiSpringState>(createCouiSpring(Math.max(0, os.recentTasks.length - 1), 0.34, 0.06));
+  const dismissYSpringRef = useRef<CouiSpringState>(createCouiSpring(0, 0.26, 0.05));
+  const fromAppRectRef = useRef<SourceRect | null>(null);
+  const rafRef = useRef<number>(0);
+
+  const dragRef = useRef({
+    active: false,
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    lastT: 0,
+    vx: 0, // virtual px/s
+    vy: 0, // virtual px/s
+    scale: 1,
+    startScroll: 0,
+    axis: 'none' as 'none' | 'h' | 'v',
+    moved: false,
+  });
+
+  const isOpen = os.screenMode === 'recents';
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
 
   const tasks = os.recentTasks;
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+
   const activeIndex = Math.min(focusIdx, Math.max(0, tasks.length - 1));
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+
+  const activeAppIdRef = useRef(os.activeAppId);
+  activeAppIdRef.current = os.activeAppId;
+  const isLockedRef = useRef(os.isLocked);
+  isLockedRef.current = os.isLocked;
+  const dismissRecentRef = useRef(os.dismissRecent);
+  dismissRecentRef.current = os.dismissRecent;
+  const setScreenModeRef = useRef(os.setScreenMode);
+  setScreenModeRef.current = os.setScreenMode;
+
+  const applyDOMRef = useRef<() => void>(() => {});
+  const startLoopRef = useRef<() => void>(() => {});
+
+  // Always focus newest task cleanly when Recents opens or task list shrinks
+  useEffect(() => {
+    const maxIdx = Math.max(0, tasks.length - 1);
+    if (isOpen) {
+      const next = Math.min(focusIdx, maxIdx);
+      if (next !== focusIdx) {
+        setFocusIdx(next);
+        setCouiSpringTarget(scrollSpringRef.current, next, 0.30, 0.05);
+        startLoopRef.current();
+      }
+    }
+  }, [tasks.length, isOpen, focusIdx]);
+
+  // Core 120Hz paint + spring loop (initialized ONCE synchronously before open/close effects — NEVER torn down by 1s clock ticks!)
+  useLayoutEffect(() => {
+    const applyDOM = () => {
+      const root = rootRef.current;
+      if (!root) return;
+
+      const openNow = isOpenRef.current;
+      const op = clamp(openSpringRef.current.value, 0, 1.05);
+      const fp = frontSpringRef.current.value;
+      const b1 = back1SpringRef.current.value;
+      const b2 = back2SpringRef.current.value;
+      const cp = clamp(clearSpringRef.current.value, 0, 1.06);
+      const scrollPos = scrollSpringRef.current.value;
+      const dismissY = dismissYSpringRef.current.value;
+
+      const visible = openNow || op > 0.008 || fp > 0.008;
+      root.style.visibility = visible ? 'visible' : 'hidden';
+      root.style.pointerEvents = openNow ? 'auto' : 'none';
+
+      if (!activeAppIdRef.current && !isLockedRef.current) {
+        if (visible) {
+          recentsMorph.emit(true, clamp(op, 0, 1));
+        } else {
+          recentsMorph.emit(false, 0);
+        }
+      }
+
+      const curTasks = tasksRef.current;
+      const nearestIdx = clamp(Math.round(scrollPos), 0, Math.max(0, curTasks.length - 1));
+      const appOrigin = fromAppRectRef.current;
+
+      curTasks.forEach((task, i) => {
+        const outerEl = cardOuterRefs.current.get(task.appId);
+        const innerEl = cardInnerRefs.current.get(task.appId);
+        const headerEl = cardHeaderRefs.current.get(task.appId);
+        const labelEl = cardLabelRefs.current.get(task.appId);
+        if (!outerEl || !innerEl) return;
+
+        // Continuous relative position in the stacked carousel!
+        const rel = i - scrollPos;
+        const discreteRel = i - nearestIdx;
+
+        // 1) Continuous stacked carousel layout (tx, ty, scale, brightness, opacity, zIndex)
+        let cardTx = 0;
+        let cardTy = 0;
+        let cardScale = 1;
+        let cardBright = 1;
+        let cardOp = 1;
+
+        if (rel <= 0) {
+          // Front card (0) and stacked cards behind on the left (< 0)
+          const d = -rel;
+          if (d <= 1) {
+            cardTx = -58 * d;
+            cardScale = 1 - 0.06 * d;
+            cardBright = 1 - 0.18 * d;
+            cardTy = 5 * d;
+            cardOp = 1;
+          } else if (d <= 2) {
+            const t = d - 1;
+            cardTx = -58 - 30 * t;
+            cardScale = 0.94 - 0.06 * t;
+            cardBright = 0.82 - 0.18 * t;
+            cardTy = 5 + 5 * t;
+            cardOp = 1;
+          } else {
+            const t = d - 2;
+            cardTx = -88 - 18 * Math.min(1.5, t);
+            cardScale = 0.88 - 0.04 * Math.min(1, t);
+            cardBright = 0.64;
+            cardTy = 10 + 4 * Math.min(1, t);
+            cardOp = clamp(1 - t * 1.15, 0, 1);
+          }
+        } else {
+          // Cards sliding off to the RIGHT as you swipe toward older apps (> 0)
+          cardTx = rel * 320;
+          cardScale = 1 - Math.min(1, rel) * 0.04;
+          cardBright = 1 - Math.min(1, rel) * 0.10;
+          cardTy = Math.min(1, rel) * 6;
+          cardOp = clamp(1.25 - rel * 0.85, 0, 1);
+        }
+
+        // Apply vertical swipe-up dismiss ONLY to the currently focused/dismissing card
+        const isDismissTarget =
+          dismissingTaskRef.current === task.appId ||
+          (!dismissingTaskRef.current && discreteRel === 0 && dismissY < -0.5);
+        if (isDismissTarget) {
+          cardTy += dismissY;
+          const dismissFade = clamp(1 + dismissY / 420, 0, 1);
+          cardOp *= dismissFade;
+          cardScale *= 1 - clamp(-dismissY / 1600, 0, 0.12);
+        }
+
+        outerEl.style.zIndex = String(rel <= 0.45 ? 20 + i : 50 - Math.round(rel * 5));
+        innerEl.style.transform = `translate3d(${cardTx.toFixed(2)}px, ${cardTy.toFixed(2)}px, 0) scale(${cardScale.toFixed(4)})`;
+        innerEl.style.opacity = cardOp.toFixed(4);
+        innerEl.style.filter = Math.abs(cardBright - 1) < 0.004 ? 'none' : `brightness(${cardBright.toFixed(3)})`;
+
+        // 2) Open / Close left-slide choreography on outer wrapper (exact Nord 6 seg_0 / seg_1 / seg_2!)
+        if (discreteRel === 0) {
+          if (appOrigin && openNow) {
+            const startDx = appOrigin.left + appOrigin.width * 0.5 - CARD_REST_CX;
+            const startDy = appOrigin.top + appOrigin.height * 0.5 - CARD_REST_CY;
+            const startSc = clamp(appOrigin.width / CARD_REST_W, 0.55, 1.58);
+            const t = fp;
+            const dx = startDx * (1 - t);
+            const dy = startDy * (1 - t);
+            const sc = startSc + (1 - startSc) * t;
+            outerEl.style.transform =
+              Math.abs(dx) < 0.08 && Math.abs(dy) < 0.08 && Math.abs(sc - 1) < 0.0008
+                ? 'none'
+                : `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+            outerEl.style.opacity = '1';
+          } else {
+            const dx = -(1 - fp) * 355;
+            const sc = 1 + (1 - clamp(fp, 0, 1)) * 0.045;
+            const alpha = openNow ? clamp(fp * 2.2, 0, 1) : smoothstep(0.05, 0.85, clamp(fp, 0, 1));
+            outerEl.style.transform =
+              Math.abs(dx) < 0.08 && Math.abs(sc - 1) < 0.0008
+                ? 'none'
+                : `translate3d(${dx.toFixed(2)}px, 0, 0) scale(${sc.toFixed(4)})`;
+            outerEl.style.opacity = alpha.toFixed(4);
+          }
+        } else {
+          const d = Math.abs(discreteRel);
+          const sp = d === 1 ? b1 : b2;
+          const leadOffset = d === 1 ? 390 : 440;
+          const dx = -(1 - sp) * leadOffset;
+          const alpha = openNow ? smoothstep(0.08, 0.65, clamp(sp, 0, 1)) : smoothstep(0.10, 0.80, clamp(sp, 0, 1));
+          outerEl.style.transform = Math.abs(dx) < 0.08 ? 'none' : `translate3d(${dx.toFixed(2)}px, 0, 0)`;
+          outerEl.style.opacity = alpha.toFixed(4);
+        }
+
+        // Smooth header & label fade based on continuous focus closeness
+        const focusProximity = clamp(1 - Math.abs(rel) * 1.45, 0, 1);
+        if (headerEl) {
+          const entryH = openNow ? smoothstep(0.18, 0.70, clamp(fp, 0, 1)) : smoothstep(0.25, 0.85, clamp(fp, 0, 1));
+          headerEl.style.opacity = (entryH * (0.55 + 0.45 * focusProximity)).toFixed(4);
+        }
+        if (labelEl) {
+          labelEl.style.opacity = focusProximity.toFixed(4);
+        }
+      });
+
+      if (emptyRef.current) {
+        emptyRef.current.style.opacity = smoothstep(0.15, 0.75, clamp(op, 0, 1)).toFixed(4);
+      }
+
+      if (clearBtnRef.current) {
+        const cAlpha = openNow ? smoothstep(0.26, 0.82, clamp(cp, 0, 1)) : smoothstep(0.08, 0.70, clamp(cp, 0, 1));
+        const cDy = (1 - clamp(cp, 0, 1)) * 18;
+        clearBtnRef.current.style.opacity = cAlpha.toFixed(4);
+        clearBtnRef.current.style.transform = `translate3d(-50%, ${cDy.toFixed(2)}px, 0)`;
+      }
+    };
+
+    const startLoop = () => {
+      if (rafRef.current) return;
+      let lastT = performance.now();
+
+      const tick = (now: number) => {
+        const dtSec = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+        lastT = now;
+
+        const openNow = isOpenRef.current;
+        const dragging = dragRef.current.active && dragRef.current.axis !== 'none';
+        const prec = openNow ? 0.0015 : 0.005;
+
+        let moving = false;
+        if (stepCouiSpring(openSpringRef.current, dtSec, prec)) moving = true;
+        if (stepCouiSpring(frontSpringRef.current, dtSec, prec)) moving = true;
+        if (stepCouiSpring(back1SpringRef.current, dtSec, prec)) moving = true;
+        if (stepCouiSpring(back2SpringRef.current, dtSec, prec)) moving = true;
+        if (stepCouiSpring(clearSpringRef.current, dtSec, prec)) moving = true;
+
+        if (!dragging || dragRef.current.axis !== 'h') {
+          if (stepCouiSpring(scrollSpringRef.current, dtSec, 0.0015)) moving = true;
+        }
+        if (!dragging || dragRef.current.axis !== 'v') {
+          if (stepCouiSpring(dismissYSpringRef.current, dtSec, 0.5)) moving = true;
+        }
+
+        // Complete animated card dismissal once card has flown off the top
+        if (dismissingTaskRef.current && dismissYSpringRef.current.value < -360) {
+          const toRemove = dismissingTaskRef.current;
+          dismissingTaskRef.current = null;
+          dismissYSpringRef.current.value = 0;
+          dismissYSpringRef.current.target = 0;
+          dismissYSpringRef.current.velocity = 0;
+          const prevLen = tasksRef.current.length;
+          dismissRecentRef.current(toRemove);
+          if (prevLen <= 1) {
+            setScreenModeRef.current('home');
+          } else {
+            const nextIdx = clamp(Math.round(scrollSpringRef.current.value) - 1, 0, prevLen - 2);
+            setFocusIdx(nextIdx);
+            scrollSpringRef.current.value = Math.min(scrollSpringRef.current.value, prevLen - 2);
+            setCouiSpringTarget(scrollSpringRef.current, nextIdx, 0.30, 0.05);
+          }
+        }
+
+        applyDOM();
+
+        if (moving || dragging) {
+          rafRef.current = requestAnimationFrame(tick);
+        } else {
+          rafRef.current = 0;
+          if (!openNow && rootRef.current) {
+            rootRef.current.style.visibility = 'hidden';
+            recentsMorph.emit(false, 0);
+          }
+        }
+      };
+
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    applyDOMRef.current = applyDOM;
+    startLoopRef.current = startLoop;
+
+    return () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+      recentsMorph.reset();
+    };
+  }, []);
+
+  // Trigger open / close spring targets when os.screenMode enters or leaves 'recents'
+  useLayoutEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+
+    if (!isOpen && (instantHideRef.current || Boolean(os.activeAppId))) {
+      instantHideRef.current = false;
+      fromAppRectRef.current = null;
+      dismissingTaskRef.current = null;
+      openSpringRef.current.value = 0;
+      openSpringRef.current.target = 0;
+      openSpringRef.current.velocity = 0;
+      frontSpringRef.current.value = 0;
+      frontSpringRef.current.target = 0;
+      frontSpringRef.current.velocity = 0;
+      back1SpringRef.current.value = 0;
+      back1SpringRef.current.target = 0;
+      back1SpringRef.current.velocity = 0;
+      back2SpringRef.current.value = 0;
+      back2SpringRef.current.target = 0;
+      back2SpringRef.current.velocity = 0;
+      clearSpringRef.current.value = 0;
+      clearSpringRef.current.target = 0;
+      clearSpringRef.current.velocity = 0;
+      dismissYSpringRef.current.value = 0;
+      dismissYSpringRef.current.target = 0;
+      dismissYSpringRef.current.velocity = 0;
+      applyDOMRef.current();
+      recentsMorph.reset();
+      return;
+    }
+
+    if (isOpen && !wasOpen) {
+      const latestIdx = Math.max(0, tasks.length - 1);
+      setFocusIdx(latestIdx);
+      scrollSpringRef.current.value = latestIdx;
+      scrollSpringRef.current.target = latestIdx;
+      scrollSpringRef.current.velocity = 0;
+      dismissYSpringRef.current.value = 0;
+      dismissYSpringRef.current.target = 0;
+      dismissYSpringRef.current.velocity = 0;
+      dismissingTaskRef.current = null;
+
+      const appRect = recentsMorph.consumeEntryFromAppRect();
+      fromAppRectRef.current = appRect;
+      openSpringRef.current.value = appRect ? 0.45 : 0;
+      openSpringRef.current.velocity = 0;
+      frontSpringRef.current.value = 0;
+      frontSpringRef.current.velocity = 0;
+      back1SpringRef.current.value = 0;
+      back1SpringRef.current.velocity = 0;
+      back2SpringRef.current.value = 0;
+      back2SpringRef.current.velocity = 0;
+      clearSpringRef.current.value = 0;
+      clearSpringRef.current.velocity = 0;
+    }
+
+    if (isOpen) {
+      setCouiSpringTarget(openSpringRef.current, 1, 0.34, 0.04);
+      setCouiSpringTarget(frontSpringRef.current, 1, fromAppRectRef.current ? 0.32 : 0.36, 0.10);
+      setCouiSpringTarget(back1SpringRef.current, 1, 0.43, 0.12);
+      setCouiSpringTarget(back2SpringRef.current, 1, 0.48, 0.12);
+      setCouiSpringTarget(clearSpringRef.current, 1, 0.28, 0.06);
+      applyDOMRef.current();
+      startLoopRef.current();
+    } else if (wasOpen || openSpringRef.current.value > 0.005) {
+      fromAppRectRef.current = null;
+      setCouiSpringTarget(openSpringRef.current, 0, 0.22, 0);
+      setCouiSpringTarget(frontSpringRef.current, 0, 0.21, 0);
+      setCouiSpringTarget(back1SpringRef.current, 0, 0.19, 0);
+      setCouiSpringTarget(back2SpringRef.current, 0, 0.17, 0);
+      setCouiSpringTarget(clearSpringRef.current, 0, 0.14, 0);
+      applyDOMRef.current();
+      startLoopRef.current();
+    } else {
+      applyDOMRef.current();
+    }
+  }, [isOpen, os.activeAppId, os.isLocked, tasks.length]);
+
+  useLayoutEffect(() => {
+    applyDOMRef.current();
+  });
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    startRef.current = { x: e.clientX, y: e.clientY };
-    setDragAxis('none');
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (!isOpen || !e.isPrimary) return;
+    const screenEl = (e.currentTarget as HTMLElement).closest('.phone-bezel-inner');
+    const sr = screenEl?.getBoundingClientRect();
+    const sc = sr && sr.width > 10 ? sr.width / 424 : 1;
+    const now = performance.now();
+
+    suppressBackdropClickRef.current = false;
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastT: now,
+      vx: 0,
+      vy: 0,
+      scale: sc,
+      startScroll: scrollSpringRef.current.value,
+      axis: 'none',
+      moved: false,
+    };
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (e.buttons !== 1) return;
-    const dx = e.clientX - startRef.current.x;
-    const dy = e.clientY - startRef.current.y;
+    const d = dragRef.current;
+    if (!isOpen || !d.active || e.pointerId !== d.pointerId) return;
 
-    let axis = dragAxis;
-    if (axis === 'none' && Math.hypot(dx, dy) > 10) {
-      axis = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
-      setDragAxis(axis);
+    const now = performance.now();
+    const dtSec = Math.max(0.004, (now - d.lastT) / 1000);
+    const instVx = (e.clientX - d.lastX) / d.scale / dtSec;
+    const instVy = (e.clientY - d.lastY) / d.scale / dtSec;
+    d.vx = d.vx * 0.45 + instVx * 0.55;
+    d.vy = d.vy * 0.45 + instVy * 0.55;
+    d.lastX = e.clientX;
+    d.lastY = e.clientY;
+    d.lastT = now;
+
+    const vdx = (e.clientX - d.startX) / d.scale;
+    const vdy = (e.clientY - d.startY) / d.scale;
+
+    if (d.axis === 'none' && Math.hypot(vdx, vdy) > 9) {
+      d.axis = Math.abs(vdx) >= Math.abs(vdy) ? 'h' : 'v';
+      d.moved = true;
+      suppressBackdropClickRef.current = true;
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture unavailable
+      }
+      startLoopRef.current();
     }
 
-    if (axis === 'h') setDragX(dx);
-    else if (axis === 'v') setDragY(Math.min(0, dy));
+    if (d.axis === 'h' && tasks.length > 0) {
+      // Swipe RIGHT (vdx > 0) -> moves toward older cards on the left (smaller index)
+      // Swipe LEFT  (vdx < 0) -> moves toward newer cards on the right (larger index)
+      const maxIdx = Math.max(0, tasks.length - 1);
+      const rawScroll = d.startScroll - vdx / SWIPE_CARD_PX;
+      let clampedScroll = rawScroll;
+      if (rawScroll < 0) {
+        clampedScroll = -rubberBand(-rawScroll * SWIPE_CARD_PX, 180, 0.35) / SWIPE_CARD_PX;
+      } else if (rawScroll > maxIdx) {
+        clampedScroll = maxIdx + rubberBand((rawScroll - maxIdx) * SWIPE_CARD_PX, 180, 0.35) / SWIPE_CARD_PX;
+      }
+      scrollSpringRef.current.value = clampedScroll;
+      scrollSpringRef.current.target = clampedScroll;
+      scrollSpringRef.current.velocity = 0;
+      applyDOMRef.current();
+    } else if (d.axis === 'v' && tasks.length > 0) {
+      const nextY = vdy < 0 ? vdy : rubberBand(vdy, 60, 0.25);
+      dismissYSpringRef.current.value = nextY;
+      dismissYSpringRef.current.target = nextY;
+      dismissYSpringRef.current.velocity = 0;
+      applyDOMRef.current();
+    }
   };
 
-  const handlePointerUp = () => {
-    if (dragAxis === 'h') {
-      if (dragX > 55 && activeIndex > 0) setFocusIdx(activeIndex - 1);
-      else if (dragX < -55 && activeIndex < tasks.length - 1) setFocusIdx(activeIndex + 1);
-    } else if (dragAxis === 'v' && dragY < -95 && tasks[activeIndex]) {
-      const removed = tasks[activeIndex].appId;
-      os.dismissRecent(removed);
-      if (tasks.length <= 1) os.setScreenMode('home');
-      else setFocusIdx(Math.max(0, activeIndex - 1));
+  const finishDrag = (e: React.PointerEvent, cancelled = false) => {
+    const d = dragRef.current;
+    if (!d.active || e.pointerId !== d.pointerId) return;
+    d.active = false;
+    const axis = d.axis;
+    const moved = d.moved;
+    d.axis = 'none';
+
+    if (!isOpen) return;
+
+    if (moved) {
+      suppressBackdropClickRef.current = true;
+      window.setTimeout(() => {
+        suppressBackdropClickRef.current = false;
+      }, 80);
     }
-    setDragX(0);
-    setDragY(0);
-    setDragAxis('none');
+
+    if (axis === 'h' && tasks.length > 0) {
+      const maxIdx = Math.max(0, tasks.length - 1);
+      const curScroll = scrollSpringRef.current.value;
+      const scrollVel = -d.vx / SWIPE_CARD_PX; // cards / sec
+      const projected = cancelled ? curScroll : curScroll + scrollVel * 0.16;
+      const targetIdx = clamp(Math.round(projected), 0, maxIdx);
+      setFocusIdx(targetIdx);
+      scrollSpringRef.current.velocity = clamp(scrollVel * 0.72, -8, 8);
+      setCouiSpringTarget(scrollSpringRef.current, targetIdx, 0.34, 0.06);
+      startLoopRef.current();
+    } else if (axis === 'v' && tasks.length > 0) {
+      const curY = dismissYSpringRef.current.value;
+      const curIdx = clamp(Math.round(scrollSpringRef.current.value), 0, tasks.length - 1);
+      if (!cancelled && (curY < -95 || d.vy < -580) && tasks[curIdx]) {
+        // Fly card smoothly off top edge and remove it!
+        dismissingTaskRef.current = tasks[curIdx].appId;
+        dismissYSpringRef.current.velocity = Math.min(-750, d.vy * 0.7);
+        setCouiSpringTarget(dismissYSpringRef.current, -540, 0.24, 0);
+      } else {
+        setCouiSpringTarget(dismissYSpringRef.current, 0, 0.28, 0.08);
+      }
+      startLoopRef.current();
+    }
   };
 
   return (
     <div
-      onClick={() => os.setScreenMode('home')}
+      ref={rootRef}
+      data-recents-view="true"
+      data-recents-open={isOpen ? 'true' : 'false'}
+      onClick={() => {
+        if (!isOpen || suppressBackdropClickRef.current) return;
+        os.setScreenMode('home');
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
+      onPointerUp={(e) => finishDrag(e, false)}
+      onPointerCancel={(e) => finishDrag(e, true)}
       style={{
-        position: 'absolute', inset: 0, zIndex: 540,
-        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-        touchAction: 'none', animation: 'ccBackdropIn 260ms var(--coui-spring-soft) both',
+        position: 'absolute',
+        inset: 0,
+        zIndex: 540,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        touchAction: 'none',
+        visibility: 'hidden',
+        pointerEvents: 'none',
       }}
     >
       {tasks.length === 0 ? (
-        <div style={{ color: 'rgba(255,255,255,0.68)', fontSize: '16px', fontWeight: 500 }}>Недавних задач нет</div>
+        <div
+          ref={emptyRef}
+          style={{ color: 'rgba(255,255,255,0.68)', fontSize: '16px', fontWeight: 500, willChange: 'opacity' }}
+        >
+          Недавних задач нет
+        </div>
       ) : (
         <div style={{ position: 'relative', width: '100%', height: '656px', marginTop: '-34px' }}>
           {tasks.map((task, i) => {
             const rel = i - activeIndex;
             const app = APPS[task.appId];
-            let tx = 0;
-            let scale = 1;
-            let brightness = 1;
-            let opacity = 1;
-
-            if (rel === 0) {
-              tx = dragX * 0.85;
-              scale = 1;
-            } else if (rel < 0) {
-              const d = Math.abs(rel);
-              tx = (d === 1 ? -58 : -88) + dragX * 0.25;
-              scale = Math.max(0.84, 1 - d * 0.06);
-              brightness = Math.max(0.62, 1 - d * 0.18);
-              opacity = d > 2 ? 0 : 1;
-            } else {
-              tx = 316 * rel + dragX * 0.85;
-              scale = 0.94;
-              brightness = 0.88;
-              opacity = rel > 1 ? 0 : 0.92;
-            }
-
-            const ty = rel === 0 ? dragY : Math.abs(rel) * 6;
-            const zIndex = rel <= 0 ? 20 + i : 30 - rel;
-
             return (
               <div
                 key={task.appId}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (Math.abs(dragX) > 12 || Math.abs(dragY) > 12) return;
-                  if (rel === 0) {
-                    const previewEl = (e.currentTarget as HTMLElement).querySelector('[data-recent-card-surface]') as HTMLElement | null;
-                    const cardRect = measureVisualRect(previewEl, 34) ?? undefined;
-                    os.openApp(task.appId, cardRect, undefined, { iconId: task.appId });
-                  } else {
-                    setFocusIdx(i);
-                  }
+                data-recents-card={task.appId}
+                data-recents-rel={rel}
+                ref={(el) => {
+                  if (el) cardOuterRefs.current.set(task.appId, el);
+                  else cardOuterRefs.current.delete(task.appId);
                 }}
                 style={{
                   position: 'absolute',
                   left: '78px',
                   top: '20px',
                   width: '268px',
+                  zIndex: 20 + i,
                   transformOrigin: 'center center',
-                  transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
-                  opacity,
-                  filter: `brightness(${brightness})`,
-                  zIndex,
-                  transition: dragAxis !== 'none' ? 'none' : 'transform 360ms var(--coui-spring-soft), opacity 260ms ease, filter 260ms ease',
-                  cursor: 'pointer',
+                  willChange: 'transform, opacity',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px', paddingLeft: '6px', opacity: rel > 0 ? 0.55 : 1 }}>
-                  <div style={{ pointerEvents: 'none' }}>
-                    <AppIcon appId={task.appId} size={34} showLabel={false} />
-                  </div>
-                  {rel === 0 && (
-                    <span style={{ fontSize: '16px', fontWeight: 500, color: '#ffffff', textShadow: '0 1px 6px rgba(0,0,0,0.45)' }}>
+                <div
+                  ref={(el) => {
+                    if (el) cardInnerRefs.current.set(task.appId, el);
+                    else cardInnerRefs.current.delete(task.appId);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!isOpen || suppressBackdropClickRef.current) return;
+                    const curIdx = clamp(Math.round(scrollSpringRef.current.value), 0, tasks.length - 1);
+                    if (i === curIdx) {
+                      const previewEl = (e.currentTarget as HTMLElement).querySelector('[data-recent-card-surface]') as HTMLElement | null;
+                      const cardRect = measureVisualRect(previewEl, 34) ?? undefined;
+                      instantHideRef.current = true;
+                      os.openApp(task.appId, cardRect, undefined, { iconId: task.appId });
+                    } else {
+                      setFocusIdx(i);
+                      setCouiSpringTarget(scrollSpringRef.current, i, 0.34, 0.06);
+                      startLoopRef.current();
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    transformOrigin: 'center center',
+                    cursor: 'pointer',
+                    willChange: 'transform, opacity, filter',
+                  }}
+                >
+                  <div
+                    ref={(el) => {
+                      if (el) cardHeaderRefs.current.set(task.appId, el);
+                      else cardHeaderRefs.current.delete(task.appId);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      marginBottom: '12px',
+                      paddingLeft: '6px',
+                      willChange: 'opacity',
+                    }}
+                  >
+                    <div style={{ pointerEvents: 'none' }}>
+                      <AppIcon appId={task.appId} size={34} showLabel={false} />
+                    </div>
+                    <span
+                      ref={(el) => {
+                        if (el) cardLabelRefs.current.set(task.appId, el);
+                        else cardLabelRefs.current.delete(task.appId);
+                      }}
+                      style={{
+                        fontSize: '16px',
+                        fontWeight: 500,
+                        color: '#ffffff',
+                        textShadow: '0 1px 6px rgba(0,0,0,0.45)',
+                        willChange: 'opacity',
+                      }}
+                    >
                       {app?.label ?? task.appId}
                     </span>
-                  )}
-                </div>
-
-                <div data-recent-card-surface="true" style={{ width: '268px', height: '574px', borderRadius: '34px', overflow: 'hidden', background: '#0c0d12', boxShadow: '0 18px 46px rgba(0,0,0,0.56), inset 0 0 0 1px rgba(255,255,255,0.10)', position: 'relative' }}>
-                  <div style={{ position: 'absolute', top: '12px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '4px', zIndex: 5 }}>
-                    <span style={{ width: '4.5px', height: '4.5px', borderRadius: '50%', background: 'rgba(255,255,255,0.72)' }} />
-                    <span style={{ width: '4.5px', height: '4.5px', borderRadius: '50%', background: 'rgba(255,255,255,0.72)' }} />
-                    <span style={{ width: '4.5px', height: '4.5px', borderRadius: '50%', background: 'rgba(255,255,255,0.72)' }} />
                   </div>
-                  <TaskCardPreview appId={task.appId} />
+
+                  <div
+                    data-recent-card-surface="true"
+                    style={{
+                      width: '268px',
+                      height: '574px',
+                      borderRadius: '34px',
+                      overflow: 'hidden',
+                      background: '#0c0d12',
+                      boxShadow: '0 18px 46px rgba(0,0,0,0.56), inset 0 0 0 1px rgba(255,255,255,0.10)',
+                      position: 'relative',
+                    }}
+                  >
+                    <div style={{ position: 'absolute', top: '12px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '4px', zIndex: 5 }}>
+                      <span style={{ width: '4.5px', height: '4.5px', borderRadius: '50%', background: 'rgba(255,255,255,0.72)' }} />
+                      <span style={{ width: '4.5px', height: '4.5px', borderRadius: '50%', background: 'rgba(255,255,255,0.72)' }} />
+                      <span style={{ width: '4.5px', height: '4.5px', borderRadius: '50%', background: 'rgba(255,255,255,0.72)' }} />
+                    </div>
+                    <TaskCardPreview appId={task.appId} />
+                  </div>
                 </div>
               </div>
             );
@@ -320,14 +837,29 @@ export const RecentsView: React.FC = () => {
       )}
 
       <button
+        ref={clearBtnRef}
+        data-recents-clear="true"
         type="button"
-        onClick={(e) => { e.stopPropagation(); os.clearAllRecents(); }}
+        onClick={(e) => {
+          e.stopPropagation();
+          os.clearAllRecents();
+        }}
         className="cc-glass oplus-pressable"
         style={{
-          position: 'absolute', bottom: '50px', left: '50%', transform: 'translateX(-50%)',
-          width: '177px', height: '51px', borderRadius: '26px', border: 'none', color: '#ffffff',
-          fontSize: '17px', fontWeight: 500, cursor: 'pointer',
+          position: 'absolute',
+          bottom: '50px',
+          left: '50%',
+          transform: 'translate3d(-50%, 0, 0)',
+          width: '177px',
+          height: '51px',
+          borderRadius: '26px',
+          border: 'none',
+          color: '#ffffff',
+          fontSize: '17px',
+          fontWeight: 500,
+          cursor: 'pointer',
           boxShadow: '0 8px 24px rgba(0,0,0,0.3), inset 0 0.7px 0.9px rgba(255,255,255,0.22)',
+          willChange: 'transform, opacity',
         }}
       >
         Закрыть

@@ -34,6 +34,7 @@ import {
   CouiSpringState,
 } from '../engine/couiSpring';
 import { appMorph } from '../engine/appMorph';
+import { recentsMorph } from '../engine/recentsMorph';
 import { AppIconArtwork, getAppIconTileVisuals } from './AppIcon';
 
 const SCREEN_W = 424;
@@ -105,6 +106,7 @@ export const AppWindow: React.FC = () => {
     scale: 1,
     holdX: 0,
     holdY: 0,
+    holdStartT: 0,
     enteredRecentsByHold: false,
   });
 
@@ -580,6 +582,7 @@ export const AppWindow: React.FC = () => {
               scale: sc,
               holdX: e.clientX,
               holdY: e.clientY,
+              holdStartT: now,
               enteredRecentsByHold: false,
             };
 
@@ -632,20 +635,39 @@ export const AppWindow: React.FC = () => {
             a.fade.value = 1;
             paintFrame();
 
-            // Real ColorOS Swipe-Up & Hold detection -> snaps live into Recents right under finger!
-            if (vdy >= -40) {
+            // Real ColorOS 17 MotionPauseDetector:
+            // Pull up (>55px) and pause finger still (within 14px natural thumb tremor) for 280ms -> morphs live into Recents!
+            // Continuous dragging (even slow!) keeps moving >14px so it NEVER hijacks Home icon-return inspection.
+            if (vdy >= -55) {
               clearHoldTimer();
+              g.holdStartT = now;
             } else {
               const jitter = Math.hypot(e.clientX - g.holdX, e.clientY - g.holdY) / g.scale;
-              if (!holdTimerRef.current || jitter > 8) {
+              if (!holdTimerRef.current || jitter > 14) {
                 g.holdX = e.clientX;
                 g.holdY = e.clientY;
+                g.holdStartT = now;
                 clearHoldTimer();
                 holdTimerRef.current = window.setTimeout(() => {
                   g.enteredRecentsByHold = true;
                   g.active = false;
+                  try {
+                    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                      navigator.vibrate(14);
+                    }
+                  } catch {
+                    // Ignore unsupported browsers
+                  }
+                  const live = engineRef.current;
+                  recentsMorph.setEntryFromAppRect({
+                    left: live.cx.value - live.w.value * 0.5,
+                    top: live.cy.value - live.h.value * 0.5,
+                    width: live.w.value,
+                    height: live.h.value,
+                    borderRadius: live.r.value,
+                  });
                   os.closeApp(true);
-                }, 240);
+                }, 280);
               }
             }
           }}
@@ -667,13 +689,22 @@ export const AppWindow: React.FC = () => {
             const endVy = g.vy;
             const a = engineRef.current;
 
-            if (vdy < -42 && Math.abs(endVy) < 220 && dtMs > 220) {
-              // Held gently while lifted -> Recents!
+            const stillMs = performance.now() - g.holdStartT;
+            if (vdy < -55 && stillMs >= 200 && Math.abs(endVy) < 90) {
+              // Deliberately paused finger still (>=200ms) right before lifting -> morph cleanly into Recents!
+              recentsMorph.setEntryFromAppRect({
+                left: a.cx.value - a.w.value * 0.5,
+                top: a.cy.value - a.h.value * 0.5,
+                width: a.w.value,
+                height: a.h.value,
+                borderRadius: a.r.value,
+              });
               os.closeApp(true);
-            } else if (vdy < -88 || avgVy < -480 || endVy < -520) {
-              // Fast flick / drag up -> inject real 2D throw velocity straight into return-to-icon springs!
+            } else if (vdy < -72 || avgVy < -380 || endVy < -420) {
+              // Dragged up or flicked up -> inject live 2D velocity straight into return-to-icon springs!
+              // (Never hijacks slow drag-and-release into Recents!)
               a.cx.velocity = clamp(g.vx * 0.45, -1400, 1400);
-              a.cy.velocity = clamp(Math.min(endVy, avgVy) * 0.48, -2200, 400);
+              a.cy.velocity = clamp(Math.min(endVy, avgVy) * 0.46, -2200, 400);
               os.closeApp(false);
             } else if (Math.abs(vdy) < 8 && dtMs < 260) {
               // Clean tap on Home pill -> fly cleanly back into origin icon!
