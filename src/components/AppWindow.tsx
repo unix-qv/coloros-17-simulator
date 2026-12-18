@@ -35,6 +35,7 @@ import {
 } from '../engine/couiSpring';
 import { appMorph } from '../engine/appMorph';
 import { recentsMorph } from '../engine/recentsMorph';
+import { animArc, animBounce, animConfig, animResp } from '../engine/animConfig';
 import { AppIconArtwork, getAppIconTileVisuals } from './AppIcon';
 
 const SCREEN_W = 424;
@@ -131,6 +132,8 @@ export const AppWindow: React.FC = () => {
 
   const finishCloseRef = useRef(os.finishCloseApp);
   finishCloseRef.current = os.finishCloseApp;
+  const activeSlotKeyRef = useRef(os.activeLaunchSlotKey);
+  activeSlotKeyRef.current = os.activeLaunchSlotKey;
 
   const clearHoldTimer = () => {
     if (holdTimerRef.current) {
@@ -285,8 +288,10 @@ export const AppWindow: React.FC = () => {
           paintFrame();
           a.mode = 'idle';
           a.rafId = 0;
+          const landedKey = activeSlotKeyRef.current;
           appMorph.emit(false, 0);
           finishCloseRef.current();
+          animConfig.emitIconLand(landedKey);
           return;
         }
       }
@@ -364,14 +369,14 @@ export const AppWindow: React.FC = () => {
       a.fade.velocity = 0;
     }
 
-    // Target fullscreen 424x924 with authentic ColorOS 17 COUISpringForce open curves
+    // Target fullscreen 424x924 with active preset COUISpringForce open curves
     a.mode = 'opening';
-    setCouiSpringTarget(a.cx, SCREEN_CX, 0.29, 0.04);
-    setCouiSpringTarget(a.cy, SCREEN_CY, 0.30, 0.04);
-    setCouiSpringTarget(a.w, SCREEN_W, 0.26, 0.02);
-    setCouiSpringTarget(a.h, SCREEN_H, 0.31, 0.03);
-    setCouiSpringTarget(a.r, SCREEN_RADIUS, 0.28, 0);
-    setCouiSpringTarget(a.fade, 1, 0.20, 0);
+    setCouiSpringTarget(a.cx, SCREEN_CX, animResp(0.29), animBounce(0.05));
+    setCouiSpringTarget(a.cy, SCREEN_CY, animResp(0.30), animBounce(0.05));
+    setCouiSpringTarget(a.w, SCREEN_W, animResp(0.26), animBounce(0.03));
+    setCouiSpringTarget(a.h, SCREEN_H, animResp(0.31), animBounce(0.04));
+    setCouiSpringTarget(a.r, SCREEN_RADIUS, animResp(0.28), 0);
+    setCouiSpringTarget(a.fade, 1, animResp(0.20), 0);
 
     if (isFreshLaunch || isSameAppInterrupt) {
       paintFrame();
@@ -395,21 +400,21 @@ export const AppWindow: React.FC = () => {
     if (dst) {
       const dstCx = dst.left + dst.width * 0.5;
       const dstCy = dst.top + dst.height * 0.5;
-      // Calibrated from OnePlus Nord 6 OplusLauncher.apk SwipeToHomeAnimCreator (crisp ~320ms return!)
-      setCouiSpringTarget(a.cx, dstCx, 0.23, 0.03);
-      setCouiSpringTarget(a.cy, dstCy, 0.25, 0.04);
-      setCouiSpringTarget(a.w, dst.width, 0.21, 0.05);
-      setCouiSpringTarget(a.h, dst.height, 0.23, 0.05);
-      setCouiSpringTarget(a.r, dst.borderRadius, 0.20, 0);
-      setCouiSpringTarget(a.fade, 1, 0.14, 0);
+      // Calibrated from OnePlus Nord 6 OplusLauncher.apk SwipeToHomeAnimCreator + live preset tuning
+      setCouiSpringTarget(a.cx, dstCx, animResp(0.23), animBounce(0.04));
+      setCouiSpringTarget(a.cy, dstCy, animResp(0.25), animBounce(0.05));
+      setCouiSpringTarget(a.w, dst.width, animResp(0.21), animBounce(0.06));
+      setCouiSpringTarget(a.h, dst.height, animResp(0.23), animBounce(0.06));
+      setCouiSpringTarget(a.r, dst.borderRadius, animResp(0.20), 0);
+      setCouiSpringTarget(a.fade, 1, animResp(0.14), 0);
     } else {
       // Target icon is on another Home page -> smooth ColorOS center retract & fade
-      setCouiSpringTarget(a.cx, SCREEN_CX, 0.24, 0);
-      setCouiSpringTarget(a.cy, SCREEN_CY + 38, 0.24, 0);
-      setCouiSpringTarget(a.w, SCREEN_W * 0.84, 0.24, 0);
-      setCouiSpringTarget(a.h, SCREEN_H * 0.84, 0.24, 0);
-      setCouiSpringTarget(a.r, 44, 0.22, 0);
-      setCouiSpringTarget(a.fade, 0, 0.19, 0);
+      setCouiSpringTarget(a.cx, SCREEN_CX, animResp(0.24), 0);
+      setCouiSpringTarget(a.cy, SCREEN_CY + 38, animResp(0.24), 0);
+      setCouiSpringTarget(a.w, SCREEN_W * 0.84, animResp(0.24), 0);
+      setCouiSpringTarget(a.h, SCREEN_H * 0.84, animResp(0.24), 0);
+      setCouiSpringTarget(a.r, 44, animResp(0.22), 0);
+      setCouiSpringTarget(a.fade, 0, animResp(0.19), 0);
     }
 
     paintFrame();
@@ -690,9 +695,8 @@ export const AppWindow: React.FC = () => {
 
             if (vdy < -72 || avgVy < -380 || endVy < -420) {
               // Dragged up or flicked up -> inject live 2D velocity straight into return-to-icon springs!
-              // (Never hijacks slow drag-and-release into Recents!)
-              a.cx.velocity = clamp(g.vx * 0.45, -1400, 1400);
-              a.cy.velocity = clamp(Math.min(endVy, avgVy) * 0.46, -2200, 400);
+              a.cx.velocity = clamp(animArc(g.vx * 0.45), -1800, 1800);
+              a.cy.velocity = clamp(animArc(Math.min(endVy, avgVy) * 0.46), -2600, 400);
               os.closeApp(false);
             } else if (Math.abs(vdy) < 8 && dtMs < 260) {
               // Clean tap on Home pill -> fly cleanly back into origin icon!

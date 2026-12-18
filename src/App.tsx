@@ -13,6 +13,7 @@ import { AppWindow } from './components/AppWindow';
 import { FloatingWindow } from './components/FloatingWindow';
 import { SnapKeyGlyph, SNAP_KEY_OPTIONS } from './components/SnapKeyScreen';
 import { MobileControlsOverlay } from './components/MobileControlsOverlay';
+import { AnimationStudio } from './components/AnimationStudio';
 import { SystemIcon } from './components/SystemVectors';
 import { lockMorph, smoothstep } from './engine/lockMorph';
 import { shadeStatusHandoff } from './engine/shadeStatusHandoff';
@@ -21,6 +22,8 @@ const ColorOSPhone: React.FC = () => {
   const os = useOS();
   const [scale, setScale] = useState(1);
   const [isMobile, setIsMobile] = useState(false);
+  const [viewportW, setViewportW] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
+  const [animStudioOpen, setAnimStudioOpen] = useState(false);
   const screenRef = useRef<HTMLDivElement>(null);
   const homeStatusRef = useRef<HTMLDivElement>(null);
   const snapPressRef = useRef<{ timer: number | null; held: boolean; lastTap: number }>({
@@ -255,6 +258,7 @@ const ColorOSPhone: React.FC = () => {
       const coarse = window.matchMedia('(pointer: coarse)').matches;
       const mobile = (coarse && Math.min(vw, vh) <= 620) || vw <= 500;
       setIsMobile(mobile);
+      setViewportW(vw);
       if (mobile) {
         // Fill real mobile display cleanly edge-to-edge with zero bottom bar clutter!
         const next = Math.min(vw / 424, vh / 924);
@@ -352,9 +356,26 @@ const ColorOSPhone: React.FC = () => {
 
   const activeFontFamily = `'${os.systemFont}', 'OplusSans', -apple-system, BlinkMacSystemFont, sans-serif`;
 
+  // Smoothly center the phone in the free space to the left of the docked Animation Studio on medium desktop widths
+  const dockedShiftX = (() => {
+    if (isMobile || !animStudioOpen || viewportW < 860) return 0;
+    const phoneHalfW = 223 * scale;
+    const panelLeft = viewportW - 388;
+    const overlap = viewportW / 2 + phoneHalfW + 18 - panelLeft;
+    if (overlap <= 0) return 0;
+    const maxShift = Math.max(0, viewportW / 2 - phoneHalfW - 18);
+    return -Math.min(maxShift, Math.max(overlap, 176));
+  })();
+
   return (
     <div className={`phone-stage ${isMobile ? 'mobile-mode mobile-immersive' : ''}`}>
-      <div className="phone-viewport-wrap">
+      <div
+        className="phone-viewport-wrap"
+        style={{
+          transform: dockedShiftX !== 0 ? `translate3d(${dockedShiftX.toFixed(1)}px, 0, 0)` : undefined,
+          transition: isMobile ? 'none' : 'transform 320ms var(--coui-spring-soft)',
+        }}
+      >
         <div className="phone-scaler" style={{ transform: `scale(${scale})` }}>
           <div className="phone-chassis">
           {/* Physical Hardware Side Buttons on OnePlus Nord 6 */}
@@ -575,14 +596,24 @@ const ColorOSPhone: React.FC = () => {
         </div>
       </div>
 
-      {/* Discreet Hardware-Only Side Tab on Real Mobile Phones (Power / Vol / Snap / Fullscreen — zero bottom bar!) */}
+      {/* Discreet Hardware-Only Side Tab on Real Mobile Phones (Power / Vol / Snap / Anim Studio / Fullscreen — zero bottom bar!) */}
       {isMobile && (
         <MobileControlsOverlay
           onSnapDown={handleSnapBtnDown}
           onSnapUp={handleSnapBtnUp}
           onSnapCancel={handleSnapBtnCancel}
+          onOpenAnimStudio={() => setAnimStudioOpen((v) => !v)}
+          animStudioOpen={animStudioOpen}
         />
       )}
+
+      {/* Dedicated Animation Studio Button (Desktop) & 6-Preset Live Physics Panel (Desktop + Mobile) */}
+      <AnimationStudio
+        open={animStudioOpen}
+        isMobile={isMobile}
+        onToggle={() => setAnimStudioOpen((v) => !v)}
+        onClose={() => setAnimStudioOpen(false)}
+      />
     </div>
   );
 };

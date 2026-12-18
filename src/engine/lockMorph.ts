@@ -1,4 +1,5 @@
 import { SpringDriver, SpringConfig, clamp } from './spring';
+import { animConfig } from './animConfig';
 
 // Smooth cubic Hermite interpolation for soft, non-abrupt transitions
 export function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -103,7 +104,17 @@ class LockMorphController {
     this.dragging = false;
     this.active = true;
     this.completeCb = onComplete ?? null;
-    const cfg = target === 1 ? LOCK_UNLOCK_SPRING : LOCK_CANCEL_SPRING;
+    const base = target === 1 ? LOCK_UNLOCK_SPRING : LOCK_CANCEL_SPRING;
+    const anim = animConfig.get();
+    const speedInv = 1 / clamp(anim.speedScale, 0.45, 1.8);
+    const stiffness = base.stiffness * speedInv * speedInv;
+    const baseRatio = base.damping / (2 * Math.sqrt(base.stiffness));
+    const ratio = clamp(baseRatio - (anim.bounceScale - 1) * 0.14, 0.64, 1.05);
+    const cfg: SpringConfig = {
+      ...base,
+      stiffness,
+      damping: 2 * ratio * Math.sqrt(stiffness),
+    };
     this.driver.value = this.p;
     this.driver.animateTo(target, cfg, initialVelocity);
   }

@@ -6,6 +6,7 @@ import { clamp, rubberBand } from '../engine/spring';
 import { smoothstep } from '../engine/lockMorph';
 import { createCouiSpring, setCouiSpringTarget, stepCouiSpring, CouiSpringState } from '../engine/couiSpring';
 import { shadeStatusHandoff } from '../engine/shadeStatusHandoff';
+import { animResp, animBounce, animStagger, animDepth } from '../engine/animConfig';
 
 // Crisp ColorOS 17 Notification App Icons (exact 1:1 visual language from 05_notifications.png — zero emojis!)
 const NotificationAppIcon: React.FC<{ n: SystemNotification }> = ({ n }) => {
@@ -545,8 +546,8 @@ export const NotificationShade: React.FC = () => {
     const carrierEl = root.querySelector<HTMLElement>('[data-notif-carrier="true"]');
 
     const applyDOM = () => {
-      const f = clamp(fracSpringRef.current.value, 0, 1.06);
-      const clockF = clamp(clockSpringRef.current.value, 0, 1.08);
+      const f = clamp(fracSpringRef.current.value, 0, 1.08);
+      const clockF = clamp(clockSpringRef.current.value, 0, 1.12);
       const bRaw = clamp(blurSpringRef.current.value, 0, 1);
       // Match ColorOS 17 blurFraction curve (reaches peak blur at 0.86 raw fraction)
       const blurFrac = clamp(bRaw / 0.86, 0, 1);
@@ -567,7 +568,7 @@ export const NotificationShade: React.FC = () => {
       root.style.visibility = isVisibleNow ? 'visible' : 'hidden';
       root.style.backgroundColor = `rgba(10, 12, 24, ${(0.40 * blurSmooth).toFixed(4)})`;
       root.style.backdropFilter = isVisibleNow
-        ? `blur(${(40 * blurSmooth).toFixed(2)}px) saturate(${(1 + 0.48 * blurSmooth).toFixed(3)})`
+        ? `blur(${animDepth(40 * blurSmooth).toFixed(2)}px) saturate(${(1 + 0.48 * blurSmooth).toFixed(3)})`
         : 'none';
       (root.style as unknown as Record<string, string>).webkitBackdropFilter = root.style.backdropFilter;
 
@@ -653,7 +654,7 @@ export const NotificationShade: React.FC = () => {
 
       // 5) STAGGERED NOTIFICATION CARDS + ELASTIC STRETCH
       for (const { el, index } of cardEls) {
-        const cv = clamp(cardSpringsRef.current[index].value, 0, 1.08);
+        const cv = clamp(cardSpringsRef.current[index].value, 0, 1.15);
         const op = clamp(cv * 1.45, 0, 1);
         const sc = 0.86 + 0.14 * cv;
         const dy = -(1 - cv) * (34 + index * 10) + overPx * (0.34 + index * 0.09);
@@ -674,7 +675,7 @@ export const NotificationShade: React.FC = () => {
       // 6) CLEAR-ALL PILL BUTTON
       const clearEl = clearBtnRef.current;
       if (clearEl) {
-        const clV = clamp(clearSpringRef.current.value, 0, 1.08);
+        const clV = clamp(clearSpringRef.current.value, 0, 1.14);
         const op = clamp(clV * 1.5, 0, 1);
         const sc = 0.80 + 0.20 * clV;
         const dy = -(1 - clV) * 18 + Math.min(28, overPx * 0.45);
@@ -738,22 +739,22 @@ export const NotificationShade: React.FC = () => {
         setCouiSpringTarget(overSpringRef.current, overGoal, 0.09, 0);
       }
     } else if (os.notifOpen) {
-      setCouiSpringTarget(fracSpringRef.current, 1, 0.33, 0.04);
-      setCouiSpringTarget(clockSpringRef.current, 1, 0.35, 0.07);
-      setCouiSpringTarget(blurSpringRef.current, 1, 0.44, 0);
-      setCouiSpringTarget(overSpringRef.current, 0, 0.36, 0.16);
+      setCouiSpringTarget(fracSpringRef.current, 1, animResp(0.33, 0.14, 0.70), animBounce(0.04, 0.22));
+      setCouiSpringTarget(clockSpringRef.current, 1, animResp(0.35, 0.15, 0.72), animBounce(0.07, 0.28));
+      setCouiSpringTarget(blurSpringRef.current, 1, animResp(0.44, 0.16, 0.82), 0);
+      setCouiSpringTarget(overSpringRef.current, 0, animResp(0.36, 0.14, 0.70), animBounce(0.16, 0.38));
     } else {
       // Snappy unified ColorOS 17 close -> clock glides cleanly back up into StatusBar!
-      setCouiSpringTarget(fracSpringRef.current, 0, 0.18, 0);
-      setCouiSpringTarget(clockSpringRef.current, 0, 0.19, 0);
-      setCouiSpringTarget(blurSpringRef.current, 0, 0.19, 0);
-      setCouiSpringTarget(overSpringRef.current, 0, 0.14, 0);
+      setCouiSpringTarget(fracSpringRef.current, 0, animResp(0.18, 0.09, 0.38), 0);
+      setCouiSpringTarget(clockSpringRef.current, 0, animResp(0.19, 0.09, 0.40), 0);
+      setCouiSpringTarget(blurSpringRef.current, 0, animResp(0.19, 0.09, 0.40), 0);
+      setCouiSpringTarget(overSpringRef.current, 0, animResp(0.14, 0.08, 0.32), 0);
     }
 
     const updateCardTargets = (fCur: number) => {
       const closingFast = !os.notifOpen && !isInteractivePull && !isInteractiveDismiss;
       for (let i = 0; i < MAX_ANIM_CARDS; i++) {
-        const thresh = 0.10 + i * 0.07;
+        const thresh = animStagger(0.10 + i * 0.07);
         const target = closingFast
           ? 0
           : isInteractivePull || isInteractiveDismiss
@@ -765,31 +766,32 @@ export const NotificationShade: React.FC = () => {
             ? 1
             : 0
           : 0;
-        const openResp = 0.34 + i * 0.035;
-        const closeResp = 0.14 + i * 0.01;
+        const openResp = animResp(0.34 + i * animStagger(0.035), 0.13, 0.82);
+        const closeResp = animResp(0.14 + i * 0.01, 0.07, 0.34);
         setCouiSpringTarget(
           cardSpringsRef.current[i],
           target,
           target > 0.5 ? openResp : closeResp,
-          target > 0.5 ? 0.11 : 0
+          target > 0.5 ? animBounce(0.11, 0.36) : 0
         );
       }
+      const clearThresh = animStagger(0.34);
       const clearTarget = closingFast
         ? 0
         : isInteractivePull || isInteractiveDismiss
-        ? fCur >= 0.34
+        ? fCur >= clearThresh
           ? 1
           : 0
         : os.notifOpen
-        ? fCur >= 0.34 || fCur > 0.5
+        ? fCur >= clearThresh || fCur > 0.5
           ? 1
           : 0
         : 0;
       setCouiSpringTarget(
         clearSpringRef.current,
         clearTarget,
-        clearTarget > 0.5 ? 0.32 : 0.14,
-        clearTarget > 0.5 ? 0.10 : 0
+        clearTarget > 0.5 ? animResp(0.32, 0.13, 0.72) : animResp(0.14, 0.07, 0.32),
+        clearTarget > 0.5 ? animBounce(0.10, 0.34) : 0
       );
     };
 

@@ -248,7 +248,7 @@ html, body, #root {
 
 /* ColorOS 17 Press Feedback (66ms down / 300ms spring back) */
 .oplus-pressable {
-  transition: transform 300ms var(--coui-ease-move), filter 160ms ease;
+  transition: transform calc(300ms * var(--anim-speed-scale, 1)) var(--coui-ease-move), filter 160ms ease;
 }
 .oplus-pressable:active {
   transform: scale(0.915);
@@ -314,7 +314,7 @@ html, body, #root {
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.3);
-  transition: transform 280ms var(--coui-spring-bouncy), width 160ms ease;
+  transition: transform calc(280ms * var(--anim-speed-scale, 1)) var(--coui-spring-bouncy), width 160ms ease;
 }
 .coui-switch.checked .coui-switch-thumb { transform: translateX(21px); }
 .coui-switch:active .coui-switch-thumb { width: 25px; }
@@ -458,23 +458,56 @@ html, body, #root {
 
 /* Persistent AOD <-> Lit Lock Screen CSS transitions (survive 120Hz Lock<->Home direct-DOM swipe overrides permanently!) */
 .lock-aod-wp-bg {
-  transition: opacity 540ms var(--anim-aod-morph), transform 600ms var(--anim-aod-morph), filter 540ms var(--anim-aod-morph);
+  transition: opacity calc(540ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph), transform calc(600ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph), filter calc(540ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph);
 }
 .lock-aod-wp-fg {
-  transition: opacity 460ms var(--anim-aod-morph), transform 580ms var(--anim-aod-morph), filter 500ms var(--anim-aod-morph);
+  transition: opacity calc(460ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph), transform calc(580ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph), filter calc(500ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph);
 }
 .lock-aod-clock-wrap {
-  transition: transform 560ms var(--anim-aod-morph), opacity 440ms var(--anim-aod-morph);
+  transition: transform calc(560ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph), opacity calc(440ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph);
 }
 .lock-aod-clock-text {
-  transition: font-variation-settings 520ms var(--anim-aod-morph), color 440ms ease;
+  transition: font-variation-settings calc(520ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph), color calc(440ms * var(--anim-speed-scale, 1)) ease;
 }
 .lock-aod-stacked-clock {
-  transition: transform 560ms var(--anim-aod-morph), opacity 460ms var(--anim-aod-morph);
+  transition: transform calc(560ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph), opacity calc(460ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph);
 }
 .lock-aod-status {
-  transition: opacity 380ms var(--anim-aod-morph);
+  transition: opacity calc(380ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph);
 }
 .lock-aod-chrome {
-  transition: opacity 400ms var(--anim-aod-morph), transform 460ms var(--anim-aod-morph);
+  transition: opacity calc(400ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph), transform calc(460ms * var(--anim-speed-scale, 1)) var(--anim-aod-morph);
+}
+
+/* Animation Studio Floating Button & Frosted Panel */
+@keyframes animStudioPanelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.anim-studio-trigger {
+  transition: transform 220ms var(--coui-spring-soft), background-color 180ms ease, border-color 180ms ease, box-shadow 220ms ease;
+}
+.anim-studio-trigger:hover {
+  background: rgba(34, 38, 56, 0.90) !important;
+  transform: translateY(-1px);
+}
+.anim-studio-trigger:active {
+  transform: scale(0.95);
+}
+
+.anim-preset-card {
+  transition: transform 220ms var(--coui-spring-soft), background-color 180ms ease, border-color 180ms ease, box-shadow 220ms ease;
+}
+.anim-preset-card:hover {
+  background: rgba(255, 255, 255, 0.085) !important;
+}
+.anim-preset-card:active {
+  transform: scale(0.965);
 }

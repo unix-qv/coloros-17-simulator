@@ -6,6 +6,7 @@ import { SystemIcon } from './SystemVectors';
 import { ControlCenterExpandedOverlay, ExpandedCCPanel } from './ControlCenterOverlays';
 import { clamp, rubberBand } from '../engine/spring';
 import { createCouiSpring, setCouiSpringTarget, stepCouiSpring, CouiSpringState } from '../engine/couiSpring';
+import { animResp, animBounce, animStagger, animDepth } from '../engine/animConfig';
 
 const VerticalPillSlider: React.FC<{
   value: number;
@@ -432,13 +433,13 @@ export const ControlCenter: React.FC = () => {
       root.style.visibility = anyVisible ? 'visible' : 'hidden';
       root.style.backgroundColor = `rgba(9, 11, 20, ${(0.44 * blurSmooth).toFixed(4)})`;
       root.style.backdropFilter = anyVisible
-        ? `blur(${(34 * blurSmooth).toFixed(2)}px) saturate(${(1 + 0.36 * blurSmooth).toFixed(3)})`
+        ? `blur(${animDepth(34 * blurSmooth).toFixed(2)}px) saturate(${(1 + 0.36 * blurSmooth).toFixed(3)})`
         : 'none';
       (root.style as unknown as Record<string, string>).webkitBackdropFilter = root.style.backdropFilter;
 
       for (const { el, index } of rows) {
         const v = rowSpringsRef.current[index].value;
-        const vPos = clamp(v, 0, 1.08);
+        const vPos = clamp(v, 0, 1.15);
         const stretchY = overPx * ROW_STRETCH_FACTOR[index];
 
         if (index === 1) {
@@ -516,14 +517,14 @@ export const ControlCenter: React.FC = () => {
       }
     } else if (os.ccOpen) {
       // Release to open / fast flick open: exact QSPanelExpandFraction (0.35s) + blur (0.44s) + QsElementsChain rebound!
-      setCouiSpringTarget(fracSpringRef.current, 1, 0.34, 0.04);
-      setCouiSpringTarget(blurSpringRef.current, 1, 0.42, 0);
-      setCouiSpringTarget(overSpringRef.current, 0, 0.36, 0.18);
+      setCouiSpringTarget(fracSpringRef.current, 1, animResp(0.34, 0.14, 0.72), animBounce(0.04, 0.24));
+      setCouiSpringTarget(blurSpringRef.current, 1, animResp(0.42, 0.16, 0.82), 0);
+      setCouiSpringTarget(overSpringRef.current, 0, animResp(0.36, 0.14, 0.72), animBounce(0.18, 0.40));
     } else {
       // Snappy crisp collapse (1:1 with Nord 6 flick_close_detail.png: ~190ms!)
-      setCouiSpringTarget(fracSpringRef.current, 0, 0.15, 0);
-      setCouiSpringTarget(blurSpringRef.current, 0, 0.16, 0);
-      setCouiSpringTarget(overSpringRef.current, 0, 0.14, 0);
+      setCouiSpringTarget(fracSpringRef.current, 0, animResp(0.15, 0.08, 0.35), 0);
+      setCouiSpringTarget(blurSpringRef.current, 0, animResp(0.16, 0.09, 0.38), 0);
+      setCouiSpringTarget(overSpringRef.current, 0, animResp(0.14, 0.08, 0.32), 0);
     }
 
     let raf = 0;
@@ -549,22 +550,23 @@ export const ControlCenter: React.FC = () => {
       // Update each QSElementAnimator row spring from live fraction thresholds (true ColorOS 17 stagger wave!)
       for (let i = 0; i < ROW_COUNT; i++) {
         const rs = rowSpringsRef.current[i];
+        const rowThresh = i === 0 ? 0.38 + animStagger(0.04) : animStagger(ROW_OPEN_THRESHOLDS[i]);
         if (isInteractivePull) {
           // During interactive drag, each row smoothly reveals over a 0.34 fraction window starting at its threshold
           const win = i <= 1 ? 0.22 : 0.36;
-          const rowTarget = clamp((curF - ROW_OPEN_THRESHOLDS[i]) / win, 0, 1);
+          const rowTarget = clamp((curF - rowThresh) / win, 0, 1);
           // Smooth responsive spring tracking finger without robot rigidity
-          setCouiSpringTarget(rs, rowTarget, 0.16 + i * 0.014, 0.05);
+          setCouiSpringTarget(rs, rowTarget, animResp(0.16 + i * 0.014, 0.08, 0.42), animBounce(0.05, 0.22));
         } else if (isInteractiveDismiss && dismissDragY < 0) {
-          const rowTarget = clamp((curF - ROW_OPEN_THRESHOLDS[i] * 0.45) / (1 - ROW_OPEN_THRESHOLDS[i] * 0.45), 0, 1);
-          setCouiSpringTarget(rs, rowTarget, 0.10, 0);
+          const rowTarget = clamp((curF - rowThresh * 0.45) / (1 - rowThresh * 0.45), 0, 1);
+          setCouiSpringTarget(rs, rowTarget, animResp(0.10, 0.06, 0.22), 0);
         } else if (expanding) {
           // Fling/click open: rows trigger sequentially as fracSpring crosses each row's threshold!
-          const triggered = curF >= ROW_OPEN_THRESHOLDS[i] ? 1 : 0;
-          setCouiSpringTarget(rs, triggered, ROW_OPEN_RESPONSE[i], ROW_OPEN_BOUNCE[i]);
+          const triggered = curF >= rowThresh ? 1 : 0;
+          setCouiSpringTarget(rs, triggered, animResp(ROW_OPEN_RESPONSE[i], 0.11, 0.85), animBounce(ROW_OPEN_BOUNCE[i], 0.38));
         } else {
           // Crisp unified collapse upward (zero bounce, ~180-210ms)
-          setCouiSpringTarget(rs, 0, ROW_CLOSE_RESPONSE[i], 0);
+          setCouiSpringTarget(rs, 0, animResp(ROW_CLOSE_RESPONSE[i], 0.07, 0.34), 0);
         }
         moving = stepCouiSpring(rs, dt, prec) || moving;
       }

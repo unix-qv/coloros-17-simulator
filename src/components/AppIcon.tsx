@@ -13,6 +13,7 @@ import {
   measureRestingRect,
   measureVisualRect,
 } from '../engine/iconSlotRegistry';
+import { animConfig } from '../engine/animConfig';
 
 export interface AppIconProps {
   appId: string;
@@ -308,6 +309,7 @@ export const AppIcon: React.FC<AppIconProps> = ({
   const os = useOS();
   // Unscaled resting slot box (immune to .oplus-pressable:active 0.915 scale & HomeScreen workspace scale!)
   const slotRef = useRef<HTMLDivElement>(null);
+  const visualTileRef = useRef<HTMLDivElement>(null);
 
   const app: AppMeta = APPS[appId] ?? {
     id: appId,
@@ -343,6 +345,27 @@ export const AppIcon: React.FC<AppIconProps> = ({
       getRadius: () => radiusRef.current,
     });
   }, [slotKey, slotKind, app.id, pageIdx, folderId]);
+
+  // Tactile ColorOS / OriginOS landing micro-settle pulse when returning app touches down in this exact slot!
+  useEffect(() => {
+    if (!slotKey) return;
+    return animConfig.onIconLand((landedKey) => {
+      if (landedKey !== slotKey || !visualTileRef.current) return;
+      const cfg = animConfig.get();
+      const amp = Math.min(0.11, 0.045 * Math.max(0.45, cfg.bounceScale));
+      const dur = Math.round(Math.max(150, Math.min(340, 230 * cfg.speedScale)));
+      visualTileRef.current.getAnimations().forEach((an) => an.cancel());
+      visualTileRef.current.animate(
+        [
+          { transform: 'scale(1)' },
+          { transform: `scale(${(1 - amp).toFixed(4)})`, offset: 0.28 },
+          { transform: `scale(${(1 + amp * 0.42).toFixed(4)})`, offset: 0.66 },
+          { transform: 'scale(1)' },
+        ],
+        { duration: dur, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
+      );
+    });
+  }, [slotKey]);
 
   const shouldRenderLabel = !mini && (showLabel ?? effLabelScale > 0);
   const labelFontSize =
@@ -411,6 +434,7 @@ export const AppIcon: React.FC<AppIconProps> = ({
         }}
       >
         <div
+          ref={visualTileRef}
           className="oplus-pressable"
           style={{
             width: '100%',

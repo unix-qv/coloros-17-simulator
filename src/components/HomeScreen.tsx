@@ -15,6 +15,7 @@ import { lockMorph, smoothstep } from '../engine/lockMorph';
 import { appMorph } from '../engine/appMorph';
 import { recentsMorph } from '../engine/recentsMorph';
 import { iconSlotRegistry } from '../engine/iconSlotRegistry';
+import { animConfig, animDepth } from '../engine/animConfig';
 
 const HomeFluxClockWidget: React.FC<{ editMode: boolean }> = ({ editMode }) => {
   const os = useOS();
@@ -234,10 +235,10 @@ const OpenFolderOverlay: React.FC = () => {
       style={{
         position: 'absolute', inset: 0, zIndex: 520,
         background: isExpanded ? 'rgba(10, 12, 24, 0.42)' : 'rgba(10, 12, 24, 0)',
-        backdropFilter: isExpanded ? 'blur(34px) saturate(1.38)' : 'blur(0px)',
-        WebkitBackdropFilter: isExpanded ? 'blur(34px) saturate(1.38)' : 'blur(0px)',
+        backdropFilter: isExpanded ? `blur(${animDepth(34).toFixed(1)}px) saturate(1.38)` : 'blur(0px)',
+        WebkitBackdropFilter: isExpanded ? `blur(${animDepth(34).toFixed(1)}px) saturate(1.38)` : 'blur(0px)',
         display: 'flex', flexDirection: 'column', alignItems: 'center',
-        transition: 'background 280ms var(--coui-ease-move), backdrop-filter 280ms var(--coui-ease-move)',
+        transition: 'background calc(280ms * var(--anim-speed-scale, 1)) var(--coui-ease-move), backdrop-filter calc(280ms * var(--anim-speed-scale, 1)) var(--coui-ease-move)',
       }}
     >
       <div
@@ -261,7 +262,9 @@ const OpenFolderOverlay: React.FC = () => {
           display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', columnGap: '16px', rowGap: '24px', justifyItems: 'center',
           transform: isExpanded ? 'translate3d(0, 0, 0) scale(1)' : `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
           opacity: isExpanded ? 1 : 0.15,
-          transition: isExpanded ? 'transform 360ms var(--coui-spring-bouncy), opacity 220ms ease' : 'transform 280ms var(--coui-ease-move), opacity 220ms ease',
+          transition: isExpanded
+            ? 'transform calc(360ms * var(--anim-speed-scale, 1)) var(--coui-spring-bouncy), opacity calc(220ms * var(--anim-speed-scale, 1)) ease'
+            : 'transform calc(280ms * var(--anim-speed-scale, 1)) var(--coui-ease-move), opacity calc(220ms * var(--anim-speed-scale, 1)) ease',
           willChange: 'transform, opacity',
         }}
       >
@@ -379,8 +382,8 @@ export const HomeScreen: React.FC = () => {
 
       const clamped = clamp(p, 0, 1);
       const baseBlur = g.homeWallpaperBlur ? 18 : 0;
-      const wpBlur = Math.max(baseBlur, clamped * 16);
-      const wpScale = 1.04 + clamped * 0.055;
+      const wpBlur = Math.max(baseBlur, animDepth(clamped * 16));
+      const wpScale = 1.04 + animDepth(clamped * 0.055);
       const wpBright = 1 - clamped * 0.18;
 
       if (wpLayerRef.current) {
@@ -390,12 +393,12 @@ export const HomeScreen: React.FC = () => {
       }
       if (workspaceRef.current) {
         workspaceRef.current.style.transition = 'none';
-        workspaceRef.current.style.transform = `scale(${1 - clamped * 0.10})`;
+        workspaceRef.current.style.transform = `scale(${1 - animDepth(clamped * 0.10)})`;
         workspaceRef.current.style.opacity = String(1 - clamped * 0.62);
       }
       if (dockRef.current) {
         dockRef.current.style.transition = 'none';
-        dockRef.current.style.transform = `translate3d(0, ${clamped * 14}px, 0) scale(${1 - clamped * 0.10})`;
+        dockRef.current.style.transform = `translate3d(0, ${animDepth(clamped * 14)}px, 0) scale(${1 - animDepth(clamped * 0.10)})`;
         dockRef.current.style.opacity = String(clamp(1 - clamped * 1.15, 0, 1));
       }
       if (dotsRef.current) {
@@ -455,8 +458,8 @@ export const HomeScreen: React.FC = () => {
 
       const clamped = clamp(p, 0, 1);
       const baseBlur = g.homeWallpaperBlur ? 18 : 0;
-      const wpBlur = Math.max(baseBlur, clamped * 32);
-      const wpScale = 1.04 + clamped * 0.055;
+      const wpBlur = Math.max(baseBlur, animDepth(clamped * 32));
+      const wpScale = 1.04 + animDepth(clamped * 0.055);
       const wpBright = 1 - clamped * 0.22;
       const homeFade = clamp(1 - clamped * 1.35, 0, 1);
 
@@ -467,12 +470,12 @@ export const HomeScreen: React.FC = () => {
       }
       if (workspaceRef.current) {
         workspaceRef.current.style.transition = 'none';
-        workspaceRef.current.style.transform = `scale(${1 - clamped * 0.12})`;
+        workspaceRef.current.style.transform = `scale(${1 - animDepth(clamped * 0.12)})`;
         workspaceRef.current.style.opacity = String(homeFade);
       }
       if (dockRef.current) {
         dockRef.current.style.transition = 'none';
-        dockRef.current.style.transform = `translate3d(0, ${clamped * 16}px, 0) scale(${1 - clamped * 0.12})`;
+        dockRef.current.style.transform = `translate3d(0, ${animDepth(clamped * 16)}px, 0) scale(${1 - animDepth(clamped * 0.12)})`;
         dockRef.current.style.opacity = String(homeFade);
       }
       if (dotsRef.current) {
@@ -596,7 +599,7 @@ export const HomeScreen: React.FC = () => {
           el.style.opacity = '0';
           return;
         }
-        const staggerStart = 0.14 + Math.min(0.18, (m.dist / 480) * 0.18);
+        const staggerStart = clamp((0.14 + Math.min(0.18, (m.dist / 480) * 0.18)) * animConfig.get().staggerScale, 0, 0.52);
         const localP = clamp((p - staggerStart) / (1 - staggerStart), 0, 1);
         const eased = 1 - Math.pow(1 - localP, 2.3);
         const alpha = smoothstep(0, 0.54, localP);
@@ -693,7 +696,12 @@ export const HomeScreen: React.FC = () => {
           { opacity: 1, offset: 0.45 },
           { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
         ],
-        { duration: 520, delay: Math.min(110, Math.round(dist * 0.2)), easing: 'cubic-bezier(0.22, 1.0, 0.36, 1.0)', fill: 'backwards' }
+        {
+          duration: Math.round(520 * animConfig.get().speedScale),
+          delay: Math.min(160, Math.round(dist * 0.2 * animConfig.get().staggerScale)),
+          easing: 'cubic-bezier(0.22, 1.0, 0.36, 1.0)',
+          fill: 'backwards',
+        }
       );
     });
   }, [os.unlockSeq]);
@@ -953,7 +961,7 @@ export const HomeScreen: React.FC = () => {
             ? `scale(${1 - (os.ccOpen || os.notifOpen ? 0.045 : clampedShadeDrag * 0.045)})`
             : 'scale(1)',
           opacity: os.isLocked ? 0 : isRecents ? 0 : hasAppOpen ? 0.35 : 1,
-          transition: os.shadeDragProgress > 0 || os.isLocked ? 'none' : 'transform 380ms var(--anim-app-open), opacity 280ms var(--coui-ease)',
+          transition: os.shadeDragProgress > 0 || os.isLocked ? 'none' : 'transform calc(380ms * var(--anim-speed-scale, 1)) var(--anim-app-open), opacity calc(280ms * var(--anim-speed-scale, 1)) var(--coui-ease)',
           transformOrigin: 'center 46%',
           willChange: 'transform, opacity',
         }}
@@ -962,7 +970,7 @@ export const HomeScreen: React.FC = () => {
           style={{
             display: 'flex', width: '848px', height: '100%',
             transform: `translate3d(${trackOffsetX}px, 0, 0)`,
-            transition: draggingH ? 'none' : 'transform 380ms var(--coui-spring-soft)',
+            transition: draggingH ? 'none' : 'transform calc(380ms * var(--anim-speed-scale, 1)) var(--coui-spring-soft)',
             willChange: 'transform',
           }}
         >

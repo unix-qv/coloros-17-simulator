@@ -7,6 +7,7 @@ import { clamp, rubberBand } from '../engine/spring';
 import { smoothstep } from '../engine/lockMorph';
 import { createCouiSpring, setCouiSpringTarget, stepCouiSpring, CouiSpringState } from '../engine/couiSpring';
 import { recentsMorph } from '../engine/recentsMorph';
+import { animResp, animBounce, animConfig } from '../engine/animConfig';
 
 // Rich authentic miniature previews for EVERY ColorOS 17 app (ZERO empty black boxes!)
 const TaskCardPreview: React.FC<{ appId: string }> = ({ appId }) => {
@@ -254,7 +255,7 @@ export const RecentsView: React.FC = () => {
       const next = Math.min(focusIdx, maxIdx);
       if (next !== focusIdx) {
         setFocusIdx(next);
-        setCouiSpringTarget(scrollSpringRef.current, next, 0.30, 0.05);
+        setCouiSpringTarget(scrollSpringRef.current, next, animResp(0.30, 0.14, 0.65), animBounce(0.05, 0.28));
         startLoopRef.current();
       }
     }
@@ -457,7 +458,7 @@ export const RecentsView: React.FC = () => {
             const nextIdx = clamp(Math.round(scrollSpringRef.current.value) - 1, 0, prevLen - 2);
             setFocusIdx(nextIdx);
             scrollSpringRef.current.value = Math.min(scrollSpringRef.current.value, prevLen - 2);
-            setCouiSpringTarget(scrollSpringRef.current, nextIdx, 0.30, 0.05);
+            setCouiSpringTarget(scrollSpringRef.current, nextIdx, animResp(0.30, 0.14, 0.65), animBounce(0.05, 0.28));
           }
         }
 
@@ -547,20 +548,21 @@ export const RecentsView: React.FC = () => {
     }
 
     if (isOpen) {
-      setCouiSpringTarget(openSpringRef.current, 1, 0.34, 0.04);
-      setCouiSpringTarget(frontSpringRef.current, 1, fromAppRectRef.current ? 0.32 : 0.36, 0.10);
-      setCouiSpringTarget(back1SpringRef.current, 1, 0.43, 0.12);
-      setCouiSpringTarget(back2SpringRef.current, 1, 0.48, 0.12);
-      setCouiSpringTarget(clearSpringRef.current, 1, 0.28, 0.06);
+      const stag = animConfig.get().staggerScale;
+      setCouiSpringTarget(openSpringRef.current, 1, animResp(0.34, 0.14, 0.72), animBounce(0.04, 0.22));
+      setCouiSpringTarget(frontSpringRef.current, 1, animResp(fromAppRectRef.current ? 0.32 : 0.36, 0.14, 0.76), animBounce(0.10, 0.36));
+      setCouiSpringTarget(back1SpringRef.current, 1, animResp(0.36 + 0.07 * stag, 0.15, 0.84), animBounce(0.12, 0.38));
+      setCouiSpringTarget(back2SpringRef.current, 1, animResp(0.36 + 0.12 * stag, 0.16, 0.90), animBounce(0.12, 0.38));
+      setCouiSpringTarget(clearSpringRef.current, 1, animResp(0.28, 0.12, 0.62), animBounce(0.06, 0.28));
       applyDOMRef.current();
       startLoopRef.current();
     } else if (wasOpen || openSpringRef.current.value > 0.005) {
       fromAppRectRef.current = null;
-      setCouiSpringTarget(openSpringRef.current, 0, 0.22, 0);
-      setCouiSpringTarget(frontSpringRef.current, 0, 0.21, 0);
-      setCouiSpringTarget(back1SpringRef.current, 0, 0.19, 0);
-      setCouiSpringTarget(back2SpringRef.current, 0, 0.17, 0);
-      setCouiSpringTarget(clearSpringRef.current, 0, 0.14, 0);
+      setCouiSpringTarget(openSpringRef.current, 0, animResp(0.22, 0.10, 0.45), 0);
+      setCouiSpringTarget(frontSpringRef.current, 0, animResp(0.21, 0.10, 0.44), 0);
+      setCouiSpringTarget(back1SpringRef.current, 0, animResp(0.19, 0.09, 0.40), 0);
+      setCouiSpringTarget(back2SpringRef.current, 0, animResp(0.17, 0.08, 0.38), 0);
+      setCouiSpringTarget(clearSpringRef.current, 0, animResp(0.14, 0.07, 0.32), 0);
       applyDOMRef.current();
       startLoopRef.current();
     } else {
@@ -675,7 +677,7 @@ export const RecentsView: React.FC = () => {
       const targetIdx = clamp(Math.round(projected), 0, maxIdx);
       setFocusIdx(targetIdx);
       scrollSpringRef.current.velocity = clamp(scrollVel * 0.72, -8, 8);
-      setCouiSpringTarget(scrollSpringRef.current, targetIdx, 0.34, 0.06);
+      setCouiSpringTarget(scrollSpringRef.current, targetIdx, animResp(0.34, 0.15, 0.68), animBounce(0.06, 0.30));
       startLoopRef.current();
     } else if (axis === 'v' && tasks.length > 0) {
       const curY = dismissYSpringRef.current.value;
@@ -684,9 +686,9 @@ export const RecentsView: React.FC = () => {
         // Fly card smoothly off top edge and remove it!
         dismissingTaskRef.current = tasks[curIdx].appId;
         dismissYSpringRef.current.velocity = Math.min(-750, d.vy * 0.7);
-        setCouiSpringTarget(dismissYSpringRef.current, -540, 0.24, 0);
+        setCouiSpringTarget(dismissYSpringRef.current, -540, animResp(0.24, 0.11, 0.45), 0);
       } else {
-        setCouiSpringTarget(dismissYSpringRef.current, 0, 0.28, 0.08);
+        setCouiSpringTarget(dismissYSpringRef.current, 0, animResp(0.28, 0.12, 0.55), animBounce(0.08, 0.34));
       }
       startLoopRef.current();
     }

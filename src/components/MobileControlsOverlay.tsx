@@ -5,6 +5,8 @@ interface MobileControlsOverlayProps {
   onSnapDown: () => void;
   onSnapUp: () => void;
   onSnapCancel: () => void;
+  onOpenAnimStudio: () => void;
+  animStudioOpen: boolean;
 }
 
 function haptic(ms = 8) {
@@ -24,6 +26,8 @@ export const MobileControlsOverlay: React.FC<MobileControlsOverlayProps> = ({
   onSnapDown,
   onSnapUp,
   onSnapCancel,
+  onOpenAnimStudio,
+  animStudioOpen,
 }) => {
   const os = useOS();
   const [open, setOpen] = useState(false);
@@ -193,6 +197,27 @@ export const MobileControlsOverlay: React.FC<MobileControlsOverlayProps> = ({
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round">
               <path d="M5 12h14" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Настройка анимаций"
+            data-mobile-anim-studio-btn="true"
+            onClick={() => {
+              haptic(8);
+              setOpen(false);
+              onOpenAnimStudio();
+            }}
+            className="oplus-pressable"
+            style={{
+              ...btnStyle,
+              background: animStudioOpen ? 'rgba(26, 140, 255, 0.36)' : 'rgba(26, 140, 255, 0.20)',
+              border: '0.8px solid rgba(110, 192, 255, 0.38)',
+            }}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#6ec0ff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 18C6 18 6.5 5 10.5 5C13.8 5 14 14.5 17 14.5C19.2 14.5 19.8 10.5 22 10.5" />
             </svg>
           </button>
 
